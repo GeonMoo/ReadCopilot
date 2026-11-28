@@ -1,0 +1,275 @@
+import { arrayBufferToBase64, requestUrl, type RequestUrlParam } from "obsidian";
+import { providerChoice } from "../../settings/plugin-settings";
+import type { AnalysisProvider, AnalysisProviderRequest, AnalysisProviderResult } from "./analysis-provider";
+import { supportsVision, type ProviderConfig } from "./provider-config";
+import { redactString } from "./redaction";
+
+export interface ProviderClientOptions {
+  readonly config: ProviderConfig;
+  readonly apiKey: string | null;
+  readonly fetchImpl?: typeof fetch;
+}
+
+export class ProviderClient implements AnalysisProvider {
+  private readonly fetchImpl: typeof fetch;
+  private readonly limiter: RateLimiter;
+
+  constructor(private readonly options: ProviderClientOptions) {
+    this.fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
+    this.limiter = new RateLimiter(options.config.policy.concurrency);
+  }
+
+  async analyze(request: AnalysisProviderRequest, signal: AbortSignal): Promise<AnalysisProviderResult> {
+    const capture = request.capturePng ? arrayBufferToBase64(request.capturePng) : undefined;
+    const { currentAnnotation, samePdfAnnotations, profileNote, previousAnalysis } = request.payload;
+    const text = JSON.stringify({
+      analysisRunId: request.analysisRunId,
+      currentAnnotation,
+      samePdfAnnotations,
+      profileNote,
+      previousAnalysis
+    });
+    const system = "Analyze the current PDF annotation using only the supplied same-PDF context and explicit profile note."
+      + (capture ? " The attached image is the current annotation. Describe what is visible in that region and ground your explanation in it." : "");
+    const body = toProviderBody(this.options.config, request.model, system, text, capture);
+    const markdown = await this.limiter.run(
+      () => this.completeWithRetries(body, signal, [...diagnosticSecrets(request), capture]), signal);
+    return { markdown, imagePng: transparentPng() };
+  }
+
+  async verifyVision(pngBase64: string, expectedCode: string, signal: AbortSignal): Promise<boolean> {
+    const { config } = this.options;
+    if (!supportsVision(config)) {
+      throw new Error("Select a DeepSeek Flash model to verify image recognition");
+    }
+    const body = toProviderBody(config, config.model, "Read the image directly.",
+      "Return only the digits visible in the image.", pngBase64);
+    const answer = await this.limiter.run(() => this.completeWithRetries(body, signal, [pngBase64]), signal);
+    return answer.trim() === expectedCode;
+  }
+
+  private async completeWithRetries(
+    body: unknown,
+    signal: AbortSignal,
+    secrets: readonly (string | null | undefined)[]
+  ): Promise<string> {
+    const { policy } = this.options.config;
+    let attempt = 0;
+    let lastError: unknown;
+    while (attempt <= policy.maxRetries) {
+      try {
+        return await this.callProvider(body, signal);
+      } catch (error) {
+        if (isAbortError(error) || signal.aborted || attempt >= policy.maxRetries) {
+          throw this.sanitizeError(error, secrets);
+        }
+        lastError = error;
+        await delay(policy.backoffMs * (attempt + 1), signal);
+      }
+      attempt += 1;
+    }
+    throw this.sanitizeError(lastError instanceof Error ? lastError : new Error("provider request failed"), secrets);
+  }
+
+  private async callProvider(requestBody: unknown, signal: AbortSignal): Promise<string> {
+    const { config, apiKey } = this.options;
+    if (!config.endpoint) {
+      throw new Error("provider endpoint is required");
+    }
+    const choice = providerChoice(config.providerId);
+    if (choice !== "custom" && !apiKey) {
+      throw new Error("provider API key is required");
+    }
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(new DOMException("provider request timed out", "TimeoutError")), config.policy.timeoutMs);
+    const abort = () => controller.abort(signal.reason);
+    signal.addEventListener("abort", abort, { once: true });
+    try {
+      const headers = this.headers();
+      const body = JSON.stringify(requestBody);
+      const response = !this.options.fetchImpl && (choice !== "custom" || config.apiFormat === "anthropic")
+        ? await requestThroughObsidian({ url: config.endpoint, method: "POST", headers, body, throw: false }, controller.signal)
+        : await this.fetchImpl(config.endpoint, { method: "POST", headers, body, signal: controller.signal });
+      if (!response.ok) {
+        const message = `provider request failed with HTTP ${response.status}`;
+        if (response.status === 429 || response.status >= 500) {
+          throw new RetryableProviderError(message);
+        }
+        throw new Error(message);
+      }
+      return extractMarkdown(await response.json(), config.apiFormat);
+    } finally {
+      clearTimeout(timeout);
+      signal.removeEventListener("abort", abort);
+    }
+  }
+
+  private headers(): Record<string, string> {
+    const headers: Record<string, string> = {
+      "content-type": "application/json"
+    };
+    const { apiKey, config } = this.options;
+    if (config.apiFormat === "anthropic") {
+      headers["anthropic-version"] = "2023-06-01";
+      if (apiKey) {
+        headers["x-api-key"] = apiKey;
+      }
+    } else if (apiKey) {
+      headers.authorization = `Bearer ${apiKey}`;
+    }
+    return headers;
+  }
+
+  private sanitizeError(error: unknown, secrets: readonly (string | null | undefined)[]): Error | DOMException {
+    if (isAbortError(error)) {
+      return error as DOMException;
+    }
+    const message = error instanceof Error ? error.message : String(error);
+    return new Error(redactString(message, [this.options.apiKey, ...secrets]));
+  }
+}
+
+async function requestThroughObsidian(
+  params: RequestUrlParam,
+  signal: AbortSignal
+): Promise<Pick<Response, "ok" | "status" | "json">> {
+  signal.throwIfAborted();
+  let onAbort!: () => void;
+  const aborted = new Promise<never>((_resolve, reject) => {
+    onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+  try {
+    // shortcut: requestUrl has no transport cancellation; ignore late responses until Obsidian exposes it.
+    const { status, text } = await Promise.race([requestUrl(params), aborted]);
+    return { status, ok: status >= 200 && status < 300, json: async () => JSON.parse(text) };
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+  }
+}
+
+function diagnosticSecrets(request: AnalysisProviderRequest): readonly (string | undefined)[] {
+  return [
+    request.payload.currentAnnotation.rawMarkdown,
+    request.payload.profileNote.markdown,
+    request.payload.previousAnalysis?.weightedText,
+    ...request.payload.samePdfAnnotations.map((annotation) => annotation.rawMarkdown)
+  ];
+}
+
+class RetryableProviderError extends Error {}
+
+class RateLimiter {
+  private active = 0;
+  private readonly waiting: (() => void)[] = [];
+
+  constructor(private readonly limit: number) {}
+
+  async run<T>(operation: () => Promise<T>, signal: AbortSignal): Promise<T> {
+    await this.acquire(signal);
+    try {
+      return await operation();
+    } finally {
+      this.release();
+    }
+  }
+
+  private acquire(signal: AbortSignal): Promise<void> {
+    if (signal.aborted) {
+      return Promise.reject(signal.reason ?? new DOMException("operation aborted", "AbortError"));
+    }
+    if (this.active < this.limit) {
+      this.active += 1;
+      return Promise.resolve();
+    }
+    return new Promise((resolve, reject) => {
+      const resume = () => {
+        signal.removeEventListener("abort", abort);
+        this.active += 1;
+        resolve();
+      };
+      const abort = () => {
+        const index = this.waiting.indexOf(resume);
+        if (index >= 0) {
+          this.waiting.splice(index, 1);
+        }
+        reject(signal.reason ?? new DOMException("operation aborted", "AbortError"));
+      };
+      signal.addEventListener("abort", abort, { once: true });
+      this.waiting.push(resume);
+    });
+  }
+
+  private release(): void {
+    this.active -= 1;
+    const next = this.waiting.shift();
+    if (next) {
+      next();
+    }
+  }
+}
+
+function toProviderBody(config: ProviderConfig, model: string, system: string, text: string, pngBase64?: string): unknown {
+  const image = config.apiFormat === "anthropic"
+    ? { type: "image", source: { type: "base64", media_type: "image/png", data: pngBase64 } }
+    : { type: "image_url", image_url: { url: `data:image/png;base64,${pngBase64}` } };
+  const userMessage = { role: "user", content: pngBase64 ? [{ type: "text", text }, image] : text };
+  if (config.apiFormat === "anthropic") {
+    return {
+      model,
+      max_tokens: 4096,
+      system,
+      messages: [userMessage]
+    };
+  }
+  return {
+    model,
+    messages: [{ role: "system", content: system }, userMessage],
+    ...(config.providerId === "minimax-token-plan" ? { reasoning_split: true } : {})
+  };
+}
+
+function extractMarkdown(value: unknown, format: ProviderConfig["apiFormat"]): string {
+  if (value && typeof value === "object") {
+    const candidate = value as { choices?: readonly { message?: { content?: unknown } }[]; markdown?: unknown; content?: unknown };
+    const content = format === "anthropic" && Array.isArray(candidate.content)
+      ? (candidate.content as ReadonlyArray<{ type?: string; text?: unknown } | null>)
+        .flatMap((block) => block?.type === "text" && typeof block.text === "string" ? [block.text] : []).join("\n\n")
+      : candidate.choices?.[0]?.message?.content ?? candidate.markdown ?? candidate.content;
+    if (typeof content === "string" && content.trim()) {
+      return content;
+    }
+  }
+  throw new Error("provider response did not include markdown content");
+}
+
+function delay(ms: number, signal: AbortSignal): Promise<void> {
+  if (ms <= 0) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      signal.removeEventListener("abort", abort);
+      resolve();
+    }, ms);
+    const abort = () => {
+      clearTimeout(timeout);
+      reject(signal.reason ?? new DOMException("operation aborted", "AbortError"));
+    };
+    signal.addEventListener("abort", abort, { once: true });
+  });
+}
+
+function isAbortError(error: unknown): boolean {
+  return error instanceof DOMException && (error.name === "AbortError" || error.name === "TimeoutError");
+}
+
+function transparentPng(): Uint8Array {
+  return new Uint8Array([
+    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82,
+    0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137,
+    0, 0, 0, 13, 73, 68, 65, 84, 120, 156, 99, 248, 15, 4, 0,
+    9, 251, 3, 253, 160, 229, 159, 166, 0, 0, 0, 0, 73, 69, 78, 68,
+    174, 66, 96, 130
+  ]);
+}

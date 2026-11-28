@@ -1,0 +1,155 @@
+import type { PdfContextualAnnotationSettings, SecretStore } from "../settings/plugin-settings";
+import { AnalysisQueue } from "../queue/analysis-queue";
+import type { AnalysisQueueRecord } from "../queue/queue-record";
+import type { VaultFileSystem } from "../storage/write-plan";
+import { annotationDirectory, joinVaultPath } from "../storage/vault-paths";
+import { AnalysisArtifactWriter } from "./analysis-writer";
+import { ContextSelector, type ContextSelection } from "./context-selector";
+import type { AnalysisProvider } from "./provider/analysis-provider";
+import { createProviderConfig, supportsVision } from "./provider/provider-config";
+import { ProviderClient } from "./provider/provider-client";
+import { redactString } from "./provider/redaction";
+
+export interface AnalysisOrchestratorOptions {
+  readonly fs: VaultFileSystem;
+  readonly settings: PdfContextualAnnotationSettings;
+  readonly secrets: SecretStore;
+  readonly ownerId: string;
+  readonly leaseMs?: number;
+  readonly provider?: AnalysisProvider;
+  readonly now?: () => string;
+  readonly onAnalysisChange?: (record: AnalysisQueueRecord, running: boolean) => void;
+}
+
+export interface AnalysisRunOutcome {
+  readonly annotationId: string;
+  readonly analysisRunId: string;
+  readonly status: "completed" | "skipped" | "failed";
+  readonly artifacts?: {
+    readonly markdown: string;
+    readonly image: string;
+    readonly contextManifest?: string;
+  };
+  readonly error?: string;
+}
+
+export class AgentOrchestrator {
+  private readonly queue: AnalysisQueue;
+  private readonly selector: ContextSelector;
+  private readonly writer: AnalysisArtifactWriter;
+  private readonly leaseMs: number;
+  private readonly now: () => string;
+
+  constructor(private readonly options: AnalysisOrchestratorOptions) {
+    this.queue = new AnalysisQueue(options.fs, options.settings.annotationsRoot);
+    this.selector = new ContextSelector(options.fs, options.settings.annotationsRoot);
+    this.writer = new AnalysisArtifactWriter(options.fs, options.settings.annotationsRoot);
+    this.leaseMs = options.leaseMs ?? options.settings.provider.timeoutMs + 60000;
+    this.now = options.now ?? (() => new Date().toISOString());
+  }
+
+  async processQueued(signal: AbortSignal = new AbortController().signal, annotationId?: string): Promise<readonly AnalysisRunOutcome[]> {
+    const records = annotationId ? [await this.queue.load(annotationId)] : await this.queue.list();
+    const queued = records.filter((record): record is AnalysisQueueRecord =>
+      record?.status === "QUEUED" && Boolean(record.analysisRunId)
+    );
+    const concurrency = createProviderConfig(this.options.settings).policy.concurrency;
+    return mapLimit(queued, concurrency, (record) => this.processRecord(record, signal));
+  }
+
+  private async processRecord(record: AnalysisQueueRecord, signal: AbortSignal): Promise<AnalysisRunOutcome> {
+    if (!record.analysisRunId) {
+      return { annotationId: record.annotationId, analysisRunId: "", status: "skipped" };
+    }
+    let acquired: AnalysisQueueRecord | null = null;
+    let apiKey: string | null = null;
+    let selection: ContextSelection | null = null;
+    try {
+      const acquiredAt = this.now();
+      const leaseExpiresAt = new Date(Date.parse(acquiredAt) + this.leaseMs).toISOString();
+      acquired = await this.queue.acquire(record.annotationId, this.options.ownerId, acquiredAt, leaseExpiresAt);
+      this.options.onAnalysisChange?.(acquired, true);
+      apiKey = await this.options.secrets.getProviderApiKey(this.options.settings.provider.providerId);
+      const provider = this.options.provider ?? new ProviderClient({
+        config: createProviderConfig(this.options.settings),
+        apiKey
+      });
+      selection = await this.selector.select({
+        annotationId: acquired.annotationId,
+        pdfHash: acquired.pdfHash,
+        profileNotePath: this.options.settings.profileNotePath,
+        gamma: this.options.settings.defaultGamma
+      });
+      const { settings, fs } = this.options;
+      let capturePng: ArrayBuffer | undefined;
+      if (selection.payload.currentAnnotation.metadata.source.type === "region" && supportsVision(settings.provider)) {
+        const directory = annotationDirectory(settings.annotationsRoot, acquired.pdfHash, acquired.annotationId);
+        capturePng = await fs.readBinary(joinVaultPath(directory, "capture.png"));
+        if (capturePng.byteLength === 0) {
+          throw new Error("The region capture is empty");
+        }
+      }
+      const result = await provider.analyze({
+        analysisRunId: acquired.analysisRunId!,
+        model: settings.provider.model,
+        payload: selection.payload,
+        capturePng
+      }, signal);
+      const analysisCreatedAt = this.now();
+      const artifacts = await this.writer.writeCurrent({
+        annotationId: acquired.annotationId,
+        analysisRunId: acquired.analysisRunId!,
+        analysisCreatedAt,
+        markdown: result.markdown,
+        imagePng: result.imagePng,
+        contextManifest: selection.manifest
+      });
+      return {
+        annotationId: acquired.annotationId,
+        analysisRunId: acquired.analysisRunId!,
+        status: "completed",
+        artifacts
+      };
+    } catch (error) {
+      const message = sanitizeError(error, apiKey, selection);
+      if (acquired?.analysisRunId) {
+        await this.queue.requeueCurrent(acquired.annotationId, acquired.analysisRunId, this.now(), message);
+      }
+      return {
+        annotationId: record.annotationId,
+        analysisRunId: record.analysisRunId,
+        status: "failed",
+        error: message
+      };
+    } finally {
+      if (acquired) {
+        this.options.onAnalysisChange?.(acquired, false);
+      }
+    }
+  }
+}
+
+function sanitizeError(error: unknown, apiKey: string | null, selection: ContextSelection | null): string {
+  const message = error instanceof Error ? error.message : String(error);
+  return redactString(message, [
+    apiKey,
+    selection?.payload.currentAnnotation.rawMarkdown,
+    selection?.payload.profileNote.markdown,
+    selection?.payload.previousAnalysis?.weightedText,
+    ...(selection?.payload.samePdfAnnotations.map((annotation) => annotation.rawMarkdown) ?? [])
+  ]);
+}
+
+async function mapLimit<T, R>(items: readonly T[], limit: number, operation: (item: T) => Promise<R>): Promise<readonly R[]> {
+  const results: R[] = [];
+  let index = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (index < items.length) {
+      const current = index;
+      index += 1;
+      results[current] = await operation(items[current]);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}

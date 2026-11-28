@@ -1,0 +1,20 @@
+{
+  "selected": [
+    {
+      "annotationId": "first",
+      "reason": "current annotation raw payload",
+      "relevance": 1
+    },
+    {
+      "annotationId": "later",
+      "reason": "same PDF later annotation available for re-analysis",
+      "relevance": 0.5
+    },
+    {
+      "annotationId": "previous-analysis:first",
+      "reason": "previous analysis included with gamma 0.30",
+      "relevance": 0.3
+    }
+  ],
+  "rejected": []
+}

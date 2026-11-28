@@ -1,0 +1,12 @@
+/node_modules/
+/dist/
+/output/
+/.omx/*
+!/.omx/artifacts/
+/.omx/artifacts/*
+!/.omx/artifacts/native-pdf-compatibility.md
+/.playwright-cli/
+/tests/fixtures/obsidian-vault/generated/
+/tests/fixtures/obsidian-vault/tmp/
+/tests/fixtures/obsidian-vault/user-data/
+/tests/fixtures/obsidian-vault/user-data-*/

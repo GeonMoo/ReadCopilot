@@ -1,0 +1,36 @@
+{
+  "status": "PERSISTED",
+  "source": {
+    "pdfPath": "tests/fixtures/pdfs/mixed-text-region.pdf",
+    "page": 1,
+    "type": "text",
+    "selectedText": "Mixed text fixture for highlight capture",
+    "rects": [
+      {
+        "left": 0.1,
+        "top": 0.1,
+        "width": 0.2,
+        "height": 0.05
+      }
+    ]
+  },
+  "artifact": {
+    "rawMarkdown": "annotation.md",
+    "metadata": "metadata.json",
+    "capture": "capture.png"
+  },
+  "transformChain": {
+    "viewportToCanonical": [
+      "viewport/DOM rect -> zoom-neutral viewport rect: inverse zoom",
+      "zoom-neutral viewport rect -> unrotated page rect: inverse rotation",
+      "unrotated page rect -> crop-box page rect: subtract crop-box origin",
+      "crop-box page rect -> normalized crop-box rect: divide by crop-box width/height"
+    ],
+    "canonicalToViewport": [
+      "normalized crop-box rect -> crop-box page rect: multiply by crop-box width/height",
+      "crop-box page rect -> unrotated page rect: add crop-box origin",
+      "unrotated page rect -> rotated page rect: apply rotation",
+      "rotated page rect -> viewport/DOM rect: apply zoom"
+    ]
+  }
+}

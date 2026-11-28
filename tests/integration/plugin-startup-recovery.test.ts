@@ -1,0 +1,186 @@
+import { describe, expect, it } from "vitest";
+import PdfContextualAnnotationPlugin from "../../src/main";
+import { createPdfHash } from "../../src/domain/annotation";
+import type { AnnotationMetadata } from "../../src/domain/annotation";
+import { AnalysisQueue } from "../../src/queue/analysis-queue";
+import { QueuePersistence } from "../../src/queue/queue-persistence";
+import { ContextSelector } from "../../src/analysis/context-selector";
+import { AnnotationStore } from "../../src/storage/annotation-store";
+import { PositionIndex } from "../../src/storage/position-index";
+import { annotationDirectory, queueRecordPath } from "../../src/storage/vault-paths";
+import { InMemoryVaultFileSystem } from "../helpers/in-memory-vault";
+
+describe("plugin startup recovery", () => {
+  it("runs recovery before registering views, commands, file-menu events, or provider processing", async () => {
+    const fs = new InMemoryVaultFileSystem();
+    const events: string[] = [];
+    const app = new FakeObsidianApp(fs, events);
+    const pdfHash = await createPdfHash("startup recovery pdf");
+    const survivor = await persistedRawAnnotationForPdf(fs, pdfHash, "survivor");
+    const missing = await persistedRawAnnotationForPdf(fs, pdfHash, "missing");
+    await fs.remove(annotationDirectory("PDF Notes", missing.source.pdfHash, missing.annotationId));
+    const queue = new AnalysisQueue(fs, "PDF Notes");
+    await queue.enqueue(survivor, "2026-08-11T14:00:00.000Z");
+    await queue.acquire(survivor.annotationId, "startup-test", "2026-08-11T14:01:00.000Z", "2026-08-11T14:02:00.000Z");
+    await new QueuePersistence(fs, "PDF Notes").save({
+      annotationId: missing.annotationId,
+      pdfHash: missing.source.pdfHash,
+      annotationCreatedAt: missing.annotationCreatedAt,
+      status: "QUEUED",
+      analysisRunId: "run-missing",
+      analysisRunCreatedAt: "2026-08-11T14:00:00.000Z",
+      createdAt: "2026-08-11T14:00:00.000Z",
+      updatedAt: "2026-08-11T14:00:00.000Z"
+    });
+    await new PositionIndex(fs, "PDF Notes").upsert({
+      ...survivor,
+      annotationId: "ann-stale-startup-ghost",
+      source: {
+        ...survivor.source,
+        selectedText: "stale startup ghost"
+      },
+      artifact: {
+        rawMarkdown: "PDF Notes/startup/annotations/ann-stale-startup-ghost/annotation.md",
+        metadata: "PDF Notes/startup/annotations/ann-stale-startup-ghost/metadata.json",
+        capture: "PDF Notes/startup/annotations/ann-stale-startup-ghost/capture.png"
+      }
+    });
+    const plugin = new TestablePlugin(app, { id: "pdf-contextual-annotation-agent", name: "PDF Contextual Annotation Agent", version: "0.1.0" }, events);
+
+    await plugin.onload();
+
+    expect(events).toEqual(["setting-tab", "register-view", "add-command", "workspace-on:file-menu", "register-event"]);
+    const recoveredQueue = await new AnalysisQueue(fs, "PDF Notes").load(survivor.annotationId);
+    expect(recoveredQueue?.status).toBe("QUEUED");
+    expect(await new AnalysisQueue(fs, "PDF Notes").load(missing.annotationId)).toBeNull();
+    const index = new PositionIndex(fs, "PDF Notes");
+    const snapshot = await index.load();
+    expect(index.findAnnotation(snapshot, survivor.annotationId)?.pdfHash).toBe(pdfHash);
+    expect(index.findAnnotation(snapshot, missing.annotationId)).toBeUndefined();
+    expect(index.findAnnotation(snapshot, "ann-stale-startup-ghost")).toBeUndefined();
+    expect(index.findPdfAnnotations(snapshot, pdfHash).map((entry) => entry.annotationId)).toEqual([survivor.annotationId]);
+    expect(events[0]).toBe("setting-tab");
+    expect(app.queueProcessAttempts).toBe(0);
+
+    await expect(new ContextSelector(fs, "PDF Notes").select({
+      annotationId: survivor.annotationId,
+      pdfHash,
+      profileNotePath: "profile.md",
+      gamma: 0.3
+    })).resolves.toMatchObject({
+      payload: {
+        currentAnnotation: {
+          annotationId: survivor.annotationId
+        }
+      }
+    });
+  });
+
+  it("aborts startup explicitly when recovery fails", async () => {
+    const fs = new InMemoryVaultFileSystem();
+    const events: string[] = [];
+    const app = new FakeObsidianApp(fs, events);
+    const plugin = new TestablePlugin(app, { id: "pdf-contextual-annotation-agent", name: "PDF Contextual Annotation Agent", version: "0.1.0" }, events, {
+      createRecoveryStore: () => ({
+        recover: async () => {
+          throw new Error("startup recovery failed");
+        }
+      })
+    });
+
+    await expect(plugin.onload()).rejects.toThrow("startup recovery failed");
+    expect(events).toEqual([]);
+  });
+});
+
+class TestablePlugin extends PdfContextualAnnotationPlugin {
+  constructor(app: FakeObsidianApp, manifest: { readonly id: string; readonly name: string; readonly version: string }, private readonly events: string[], startupDependencies = {}) {
+    super(app as never, manifest as never, {
+      now: () => "2026-08-11T14:03:00.000Z",
+      ...startupDependencies
+    });
+  }
+
+  addSettingTab(settingTab: unknown): void {
+    this.events.push("setting-tab");
+    super.addSettingTab(settingTab as never);
+  }
+
+  registerView(type: string, viewCreator: unknown): void {
+    this.events.push("register-view");
+    super.registerView(type, viewCreator as never);
+  }
+
+  addCommand<T>(command: T): T {
+    this.events.push("add-command");
+    return super.addCommand(command as never) as T;
+  }
+
+  registerEvent(eventRef: unknown): void {
+    this.events.push("register-event");
+    super.registerEvent(eventRef as never);
+  }
+}
+
+class FakeObsidianApp {
+  readonly secretStorage = {
+    getSecret: () => "",
+    setSecret: () => undefined
+  };
+  readonly vault: unknown;
+  readonly workspace: unknown;
+  queueProcessAttempts = 0;
+
+  constructor(fs: InMemoryVaultFileSystem, private readonly events: string[]) {
+    this.vault = { adapter: new FakeVaultAdapter(fs) };
+    this.workspace = {
+      on: (name: string) => {
+        this.events.push(`workspace-on:${name}`);
+        return { name };
+      },
+      getLeaf: () => {
+        this.queueProcessAttempts += 1;
+        return { setViewState: async () => undefined, view: null };
+      },
+      revealLeaf: async () => undefined
+    };
+  }
+
+}
+
+class FakeVaultAdapter {
+  constructor(private readonly fs: InMemoryVaultFileSystem) {}
+  exists(path: string): Promise<boolean> { return this.fs.exists(path); }
+  mkdir(path: string): Promise<void> { return this.fs.mkdir(path); }
+  list(path: string): Promise<{ readonly files: readonly string[]; readonly folders: readonly string[] }> {
+    return this.fs.list(path).then((children) => {
+      const snapshot = this.fs.snapshot();
+      return {
+        files: children.filter((child) => snapshot.has(child)),
+        folders: children.filter((child) => !snapshot.has(child))
+      };
+    });
+  }
+  write(path: string, content: string): Promise<void> { return this.fs.writeText(path, content); }
+  writeBinary(path: string, content: ArrayBuffer): Promise<void> { return this.fs.writeBinary(path, new Uint8Array(content)); }
+  read(path: string): Promise<string> { return this.fs.readText(path); }
+  rename(from: string, to: string): Promise<void> { return this.fs.rename(from, to); }
+  remove(path: string): Promise<void> { return this.fs.remove(path); }
+}
+
+async function persistedRawAnnotationForPdf(fs: InMemoryVaultFileSystem, pdfHash: string, suffix: string): Promise<AnnotationMetadata> {
+  const selectedText = `startup recovery ${suffix}`;
+  return new AnnotationStore(fs, "PDF Notes").commitRawAnnotation({
+    annotationCreatedAt: `2026-08-11T14:00:00.000Z`,
+    annotationMarkdown: `# Annotation\n\n${selectedText}\n`,
+    capturePng: new Uint8Array([137, 80, 78, 71, suffix.length]),
+    source: {
+      pdfPath: `${suffix}.pdf`,
+      pdfHash,
+      page: 1,
+      rects: [{ left: 0.1, top: 0.2, width: 0.3, height: 0.1 }],
+      selectedText,
+      type: "text"
+    }
+  });
+}

@@ -1,0 +1,10 @@
+{
+  "id": "pdf-contextual-annotation-agent",
+  "name": "PDF Contextual Annotation Agent",
+  "version": "0.1.0",
+  "minAppVersion": "1.11.4",
+  "description": "Local-first contextual PDF annotations with durable raw bundles and asynchronous analysis boundaries.",
+  "author": "PDFReadAgent",
+  "authorUrl": "",
+  "isDesktopOnly": false
+}

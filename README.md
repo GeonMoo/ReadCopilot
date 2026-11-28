@@ -1,0 +1,229 @@
+# PDF Contextual Annotation Agent
+
+面向 Obsidian 的本地优先 PDF 上下文标注插件。阅读 PDF 时可以直接选中文字或框选区域，插件会保存可恢复的原始标注，并把当前标注、同一 PDF 的相关标注、显式 Profile note 和（重新分析时的）旧解释交给分析 provider。
+
+当前版本：`0.1.0`  
+最低 Obsidian 版本：`1.11.4`
+
+## 先了解当前版本
+
+- 插件使用自带的 PDF.js 工作台渲染 PDF，当前没有接入 Obsidian 原生 PDF viewer 的 annotation adapter。
+- 仓库目前没有发布到 Community Plugins，也没有提供 release ZIP；从源码安装请按下面的手动安装步骤操作。
+- 设置页提供 MiniMax Token Plan、DeepSeek API 和自定义服务，可在 Anthropic Messages 与 OpenAI Chat Completions 间切换。
+- 核心层已经支持 re-analysis，但当前工作台还没有单独的 `Re-analyze` 按钮；只改变工作台中的 gamma 滑块不会自动重新请求已有标注。
+
+## 安装
+
+### 从源码构建
+
+在项目目录执行：
+
+```powershell
+npm install
+npm run build
+```
+
+构建完成后，`dist` 目录会包含可直接部署的三个文件：
+
+```text
+dist/
+├── main.js
+├── manifest.json
+└── styles.css
+```
+
+将这三个文件复制到目标 Vault 的插件目录：
+
+```text
+<Vault>/.obsidian/plugins/pdf-contextual-annotation-agent/
+├── main.js
+├── manifest.json
+└── styles.css
+```
+
+PowerShell 示例：
+
+```powershell
+$vault = "D:\Notes\MyVault"
+$plugin = Join-Path $vault ".obsidian\plugins\pdf-contextual-annotation-agent"
+New-Item -ItemType Directory -Force $plugin | Out-Null
+Copy-Item dist/main.js, dist/manifest.json, dist/styles.css $plugin -Force
+```
+
+如果拿到的是已经构建好的插件包，则不需要执行 `npm install` 或 `npm run build`，直接复制这三个文件即可。
+
+### 在 Obsidian 中启用
+
+1. 打开目标 Vault。
+2. 进入 **Settings → Community plugins**。
+3. 关闭 **Restricted mode**（如果该 Vault 仍处于受限模式）。
+4. 在已安装插件列表中启用 **PDF Contextual Annotation Agent**。
+5. 如果插件列表没有立即刷新，重新加载 Obsidian 或关闭后再次打开 Vault。
+
+## 首次配置
+
+进入 **Settings → Community plugins → PDF Contextual Annotation Agent**，建议先完成以下配置：
+
+| 设置 | 默认值 | 用途 |
+| --- | --- | --- |
+| `Annotations root` | `PDF Notes` | 标注原始 bundle、队列和位置索引的 Vault 内目录。必须是 Vault-relative 路径，不能填绝对路径或包含 `..`。 |
+| `Profile note` | `Agent Profile.md` | 明确提供给分析 agent 的个人背景、阅读目标、术语偏好等。插件不会自动搜索整个 Vault。 |
+| `Default gamma` | `0.3` | 重新分析时旧 AI 解释的权重，范围为 `0` 到 `1`。gamma 不会衰减原始标注。 |
+| `Provider API key` | 空 | 输入后点击 **Save configuration** 或按回车。每个服务商的密钥独立保存在 Obsidian `SecretStorage`。点击 **Clear key** 清除当前服务商的密钥。 |
+
+建议在 Vault 根目录创建 `Agent Profile.md`，例如：
+
+```markdown
+# Agent Profile
+
+- 我正在研究：……
+- 已掌握的背景：……
+- 解释偏好：先给结论，再给证据；保留关键术语的英文原文。
+```
+
+### 配置分析服务
+
+1. 在 **Analysis provider** 选择 **MiniMax Token Plan**、**DeepSeek API** 或 **Custom**。
+2. 在 **API format** 选择 **Anthropic Messages** 或 **OpenAI Chat Completions**。MiniMax 需要选择账号所属地区，两种服务的官方地址会自动显示。自定义服务需填写完整的 Messages 或 Chat Completions 请求 URL。
+3. 核对 **Model**。MiniMax 预填 `MiniMax-M3`，DeepSeek 预填 `deepseek-flash`。在 **Provider API key** 保存对应服务的密钥。MiniMax 使用 Token Plan 的订阅密钥。
+4. 使用 DeepSeek Flash 时，点击 **Verify image recognition** 验证当前模型和接口。插件只发送一张随机数字测试图，模型读对数字即通过。
+
+**Saved configurations** 显示各服务商保存的模型、接口格式和密钥状态。点击 **Use** 切换服务商，点击 **Delete** 移除未使用的配置。当前服务商标记为 **In use**，切换后即可删除。密钥单独保存在 Obsidian SecretStorage，可在对应服务商下点击 **Clear key** 清除。
+
+## 使用方法
+
+### 1. 打开 PDF 工作台
+
+任选一种方式：
+
+- 在文件列表中右键一个 `.pdf` 文件，选择 **Open in PDF research workbench**。
+- 打开命令面板，运行 **Open PDF research workbench**。
+
+通过文件菜单打开时会自动载入该 PDF。仅运行命令时会打开空的工作台，之后可通过文件菜单重新打开 PDF。
+
+工作台默认适宽显示。工具栏的缩放按钮以适宽为 100%，点击 **Fit width** 可恢复适宽，点击手形按钮后可拖动页面。
+
+### 2. 创建文字标注
+
+1. 在工具栏选择下划线或高亮，再从色板选色。也可使用自定义色块。
+2. 用鼠标拖选一段文字。
+3. 松开鼠标后，插件会自动捕获选区并创建标注；不需要再点击保存。
+
+新标注会保存各自的样式和颜色。已有文字标注默认显示为下划线。
+
+插件会记录 PDF 路径、PDF hash、页码、规范化坐标和选中文字，同时生成截图。原始数据写入成功后才进入分析队列，因此 provider 暂时不可用时，原始标注仍然保留。
+
+### 3. 创建区域标注
+
+1. 点击阅读工具栏上的 **Region capture** 按钮，或在阅读区域按 `R` 切换区域模式。
+2. 在 PDF 页面上拖出矩形。
+3. 松开鼠标完成捕获；区域模式会自动关闭。
+
+键盘操作：`Escape` 取消，`Arrow` 微调矩形，`Shift + Arrow` 大步调整，`Enter` 提交。
+
+使用 DeepSeek Flash 时，分析请求会附带当前框选的 PNG 截图。文字标注与同一 PDF 中的其他标注仍以文本和元数据提供。
+
+### 4. 查看分析状态
+
+右侧状态栏会依次显示：
+
+```text
+Capturing annotation
+Queued for analysis
+Analyzing annotation
+Analysis current
+```
+
+provider 失败时会保留原始 bundle，并将队列记录重新置为待处理状态。常见的 `provider endpoint is required` 表示还没有完成上面的高级 provider 配置。
+
+### 5. 查看解释、定位和上下文审计
+
+- PDF 右侧的 margin 会显示当前可见页已有的 `analysis.md` 内容。
+- 右侧 notes 列表中的条目格式为 `页码 · 选中文字`（区域标注显示 `region`）；点击条目会跳回对应页和坐标。
+- 将鼠标移到条目上，点击右上角的 **×** 删除标注。删除会移除 PDF 上的标记和待分析任务。原始标注和分析保存在同一 PDF 目录下的 `.deleted-<annotation-id>` 文件夹中，可移回 `annotations/<annotation-id>` 后重启 Obsidian 恢复。
+- 点击 PDF 上的标注框，会打开 Context Inspector，分别列出 `Selected` 和 `Rejected` 的上下文、选择原因及相关度。
+- 同一 PDF 的标注会按页码距离排序；其他 PDF 的标注会被明确拒绝，不会混入本次上下文。
+
+## Vault 中会生成什么
+
+默认 `Annotations root` 为 `PDF Notes`，实际目录按 PDF hash 和 annotation ID 保存：
+
+```text
+PDF Notes/
+├── <pdf-hash>/
+│   └── annotations/
+│       └── <annotation-id>/
+│           ├── annotation.md
+│           ├── metadata.json
+│           ├── capture.png
+│           └── analysis/
+│               ├── analysis.md
+│               ├── analysis.png
+│               └── context-manifest.json
+├── queue/
+│   └── <annotation-id>.json
+└── position-index.json
+```
+
+- `annotation.md`：不可变的原始标注文本或区域描述。
+- `metadata.json`：PDF hash、页码、坐标、创建时间和 artifact 路径。
+- `capture.png`：文字选区或区域的截图。
+- `analysis/analysis.md`：provider 返回的当前解释，重新分析时更新。
+- `analysis/analysis.png`：分析图像产物；v0.1 主要用于保持 artifact 契约，文字解释请以 `analysis.md` 为准。
+- `context-manifest.json`：本次分析选择了哪些上下文、为什么选择，以及哪些内容被拒绝。
+- `queue/` 与 `position-index.json`：插件内部的持久化队列和定位索引，请不要手动改名或删除。
+
+插件启动时会检查过期的 `ANALYZING` lease、修复 staging bundle、重建位置索引并补齐缺失的队列记录。不要删除 `PDF Notes` 下的内部文件来“清空状态”；如果要清理数据，请先备份并按 annotation bundle 目录处理。
+
+## 隐私与数据边界
+
+每次分析最多使用以下内容：
+
+1. 当前 PDF 标注的原始内容和位置元数据；
+2. 同一 PDF 的其他标注；
+3. 配置的 Profile note；
+4. 该标注已有的旧 `analysis.md`（按 gamma 加权）。
+
+插件不会为了分析而扫描整个 Vault，也不会把其他 PDF 的标注发送给 provider。若使用远程 endpoint，上述内容仍会发送到你配置的服务，请先确认该服务的隐私策略。API key 保存在 Obsidian `SecretStorage`，错误信息会尽量脱敏。
+
+## 常见问题
+
+### 插件没有出现在列表中
+
+确认目录名称严格为 `pdf-contextual-annotation-agent`，且目录内同时存在 `manifest.json`、`main.js` 和 `styles.css`。完成复制后重新加载 Obsidian，并确认已关闭 Restricted mode。
+
+### PDF 能打开，但分析一直显示 `Queued for analysis`
+
+检查：
+
+1. `data.json` 中的 `provider.endpoint` 和 `provider.model` 是否已填写；
+2. 设置页是否已保存 API key（如果 provider 需要认证）；
+3. endpoint 是否返回可解析的 Chat Completions 响应；
+4. Obsidian 开发者工具 Console 中是否有网络或 CORS 错误。
+
+原始标注位于 `PDF Notes/<pdf-hash>/annotations/<annotation-id>/`，不会因分析失败而丢失。
+
+### Profile note 没有生效
+
+确认文件路径与设置中的 `Profile note` 完全一致，并且使用 Vault-relative 路径。例如 `Research/Agent Profile.md` 是有效路径，`C:\...`、`/absolute/path` 和包含 `..` 的路径无效。
+
+### 修改 gamma 后旧标注没有变化
+
+这是当前版本的已知限制：工作台滑块目前只显示 gamma 控件，尚未提供可点击的 `Re-analyze` 操作。首次捕获会使用设置中的 `Default gamma`；现有标注的重新分析入口将在后续版本补齐。
+
+## 开发者验证
+
+```powershell
+npm install
+npm run typecheck
+npm test
+npm run build
+```
+
+如需进行 Obsidian GUI smoke check，先执行构建，再生成一次性测试 Vault：
+
+```powershell
+node tests/fixtures/obsidian-vault/generate-smoke-vault.mjs
+```
+
+生成的 `tests/fixtures/obsidian-vault/generated` 是 disposable smoke vault，请不要把它当作自己的工作 Vault 使用。

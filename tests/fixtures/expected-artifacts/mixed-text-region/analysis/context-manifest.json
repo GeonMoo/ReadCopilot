@@ -1,0 +1,15 @@
+{
+  "selected": [
+    {
+      "annotationId": "current",
+      "reason": "current annotation raw payload",
+      "relevance": 1
+    },
+    {
+      "annotationId": "profile:Agent Profile.md",
+      "reason": "explicit profile note included",
+      "relevance": 1
+    }
+  ],
+  "rejected": []
+}

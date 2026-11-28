@@ -1,0 +1,361 @@
+import { describe, expect, it } from "vitest";
+import { createPdfHash, DEFAULT_TEXT_MARK, type AnnotationMetadata } from "../../src/domain/annotation";
+import type { ViewportTransform } from "../../src/domain/coordinates";
+import type { AnalysisRunOutcome } from "../../src/analysis/agent-orchestrator";
+import { AnalysisArtifactWriter } from "../../src/analysis/analysis-writer";
+import { AnalysisQueue } from "../../src/queue/analysis-queue";
+import { AnnotationStore } from "../../src/storage/annotation-store";
+import { PositionIndex } from "../../src/storage/position-index";
+import { RecoveryStore } from "../../src/storage/recovery-store";
+import { DEFAULT_SETTINGS } from "../../src/settings/plugin-settings";
+import type { PdfCaptureSelection, PdfDocumentSource, PdfPageDescriptor, PdfSurfaceAdapter } from "../../src/integration/pdf/pdf-surface-adapter";
+import { PdfWorkbenchController, applyStrictFreshnessDepth, type PdfWorkbenchState } from "../../src/views/pdf-workbench-controller";
+import { currentPdfNotesOrder } from "../../src/views/notes-view";
+import { matchingAnnotations } from "../../src/views/annotation-search";
+import { contextInspectorCounts } from "../../src/views/context-inspector";
+import { InMemoryVaultFileSystem } from "../helpers/in-memory-vault";
+
+describe("PDF workbench controller", () => {
+  it("finds marked text, conclusion headings, and supporting evidence across pages", () => {
+    const base = viewModel("heading", "2026-08-11T11:00:00.000Z");
+    const annotations = [
+      { ...base, selectedText: "Original\n passage", analysisMarkdown: "## 结论\n\n**实验范围**覆盖 `HybridAgent`。\n\n## 证据与解读\n只在证据中出现" },
+      { ...base, annotationId: "bold", page: 2, type: "region" as const, analysisMarkdown: "**结论**：第二页结果\n\n**证据**：bridge these two directions" },
+      { ...base, annotationId: "plain", page: 2, analysisMarkdown: "Conclusion: additional finding" },
+      { ...base, annotationId: "pending", selectedText: "Another passage" },
+      { ...base, annotationId: "legacy", analysisMarkdown: "Legacy result **C++ (v2)**" },
+    ];
+    const matches = (query: string) => matchingAnnotations(annotations, query).map(({ annotationId }) => annotationId);
+    expect(matches("结论")).toEqual(["heading", "bold"]);
+    expect(matches("Conclusion")).toEqual(["plain"]);
+    expect(matches(" original  PASSAGE ")).toEqual(["heading"]);
+    expect(matches("实验范围覆盖 hybridagent")).toEqual(["heading"]);
+    expect(matches("第二页结果")).toEqual(["bold"]);
+    expect(matches("additional finding")).toEqual(["plain"]);
+    expect(matches("Another")).toEqual(["pending"]);
+    expect(matches("证据与解读")).toEqual(["heading"]);
+    expect(matches("只在证据中出现")).toEqual(["heading"]);
+    expect(matches("direction")).toEqual(["bold"]);
+    expect(matches("c++   (v2)")).toEqual(["legacy"]);
+    expect(matches(" ")).toEqual(["heading", "bold", "plain", "pending", "legacy"]);
+  });
+
+  it("combines search with annotation type or effective color, including legacy marks", () => {
+    const legacy = viewModel("legacy", "2026-08-11T11:00:00.000Z");
+    const annotations = [
+      { ...legacy, selectedText: "Shared passage" },
+      { ...legacy, annotationId: "highlight", selectedText: "Shared passage", textMark: { style: "highlight" as const, color: "#258563" }, colorOverride: "#123456" },
+      { ...legacy, annotationId: "capture", type: "region" as const, page: 2, colorOverride: "#123456", analysisMarkdown: "Conclusion: image finding" },
+      { ...legacy, annotationId: "uncolored", type: "region" as const }
+    ];
+    const matches = (filter: string, query = "") => matchingAnnotations(annotations, query, filter).map(({ annotationId }) => annotationId);
+    expect(matches("underline")).toEqual(["legacy"]);
+    expect(matches("highlight", "shared")).toEqual(["highlight"]);
+    expect(matches("capture")).toEqual(["capture", "uncolored"]);
+    expect(matches(DEFAULT_TEXT_MARK.color)).toEqual(["legacy", "uncolored"]);
+    expect(matches("#123456")).toEqual(["highlight", "capture"]);
+    expect(matches("#123456", "image finding")).toEqual(["capture"]);
+    expect(matches("#258563")).toEqual([]);
+    expect(matches("capture", "shared")).toEqual([]);
+  });
+
+  it("persists a normalized capture, queues analysis, and reports capture/queued/analyzing before provider work", async () => {
+    const fs = new InMemoryVaultFileSystem();
+    const surface = new FakePdfSurface(await createPdfHash("pdf bytes"));
+    const statuses: PdfWorkbenchState["status"][] = [];
+    const textMark = { style: "highlight", color: "#417bd2" } as const;
+    const controller = new PdfWorkbenchController({
+      fs,
+      settings: DEFAULT_SETTINGS,
+      surface,
+      now: sequenceNow("2026-08-11T10:00:00.000Z", "2026-08-11T10:00:01.000Z", "2026-08-11T10:00:02.000Z"),
+      onStateChange: (state) => statuses.push(state.status),
+      processQueued: async (gamma) => {
+        expect(statuses.at(-1)).toBe("analyzing");
+        expect(gamma).toBe(DEFAULT_SETTINGS.defaultGamma);
+        expect(controller.getState().annotations).toMatchObject([
+          { selectedText: "important passage", textMark, status: "QUEUED" }
+        ]);
+        return completeQueued(fs, "analysis one", "2026-08-11T10:00:03.000Z");
+      }
+    });
+
+    const record = await controller.capture({
+      type: "text",
+      page: 1,
+      selectedText: "important passage",
+      rects: [{ left: 61.2, top: 79.2, width: 122.4, height: 39.6 }]
+    }, textMark);
+
+    expect(statuses).toEqual(expect.arrayContaining(["capturing", "queued", "analyzing"]));
+    expect(record.source.rects[0]).toEqual({ left: 0.1, top: 0.1, width: 0.2, height: 0.05 });
+    expect(JSON.parse(await fs.readText(record.artifact.metadata)).textMark).toEqual(textMark);
+    expect((await new AnalysisQueue(fs, "PDF Notes").load(record.annotationId))?.status).toBe("COMPLETED");
+    expect(controller.getState().annotations[0]).toMatchObject({
+      annotationId: record.annotationId,
+      textMark,
+      status: "COMPLETED",
+      analysisMarkdown: "analysis one",
+      freshnessDepth: 1
+    });
+  });
+
+  it("keeps current-PDF notes in annotation-created order while re-analysis passes gamma and refreshes analysis time", async () => {
+    const fs = new InMemoryVaultFileSystem();
+    const pdfHash = await createPdfHash("same pdf");
+    const surface = new FakePdfSurface(pdfHash);
+    const gammas: number[] = [];
+    let completion = 0;
+    const controller = new PdfWorkbenchController({
+      fs,
+      settings: DEFAULT_SETTINGS,
+      surface,
+      now: sequenceNow(
+        "2026-08-11T09:00:00.000Z",
+        "2026-08-11T09:00:01.000Z",
+        "2026-08-11T09:10:00.000Z",
+        "2026-08-11T09:10:01.000Z",
+        "2026-08-11T09:20:00.000Z"
+      ),
+      processQueued: async (gamma) => {
+        gammas.push(gamma);
+        completion += 1;
+        return completeQueued(fs, `analysis ${completion}`, `2026-08-11T10:0${completion}:00.000Z`);
+      }
+    });
+
+    const first = await controller.capture({ type: "text", page: 1, selectedText: "first", rects: [{ left: 10, top: 10, width: 20, height: 20 }] });
+    const second = await controller.capture({ type: "region", page: 2, rect: { left: 20, top: 20, width: 30, height: 40 }, imagePng: new Uint8Array([1, 2, 3]) });
+    const before = currentPdfNotesOrder(controller.getState().annotations);
+
+    await controller.reanalyze(first.annotationId, 0.8);
+
+    expect(gammas).toEqual([0.3, 0.3, 0.8]);
+    expect(currentPdfNotesOrder(controller.getState().annotations)).toEqual(before);
+    expect(before).toEqual([first.annotationId, second.annotationId]);
+    expect(controller.getState().annotations.map((item) => item.annotationCreatedAt)).toEqual([
+      first.annotationCreatedAt,
+      second.annotationCreatedAt
+    ]);
+    expect(controller.getState().annotations.find((item) => item.annotationId === first.annotationId)?.analysisMarkdown).toBe("analysis 3");
+  });
+
+  it("derives strict monotonic freshness depth only from analysisCreatedAt", () => {
+    const annotations = applyStrictFreshnessDepth([
+      viewModel("a", "2026-08-11T11:00:00.000Z"),
+      viewModel("b", "2026-08-11T11:05:00.000Z"),
+      viewModel("c", "2026-08-11T11:10:00.000Z")
+    ]);
+
+    expect(annotations.map((item) => item.freshnessDepth)).toEqual([1 / 3, 2 / 3, 1]);
+    expect(annotations[0].annotationCreatedAt).toBe("2026-08-11T08:00:00.000Z");
+  });
+
+  it("persists color edits while preserving capture geometry, legacy anchors, and completed analysis", async () => {
+    const fs = new InMemoryVaultFileSystem();
+    const pdfHash = await createPdfHash("recolor annotations");
+    const surface = new FakePdfSurface(pdfHash);
+    const legacy = await persistedRawAnnotation(fs, pdfHash, "legacy", 1, "2026-08-11T08:00:00.000Z");
+    const settings = DEFAULT_SETTINGS;
+    const controller = new PdfWorkbenchController({
+      fs, settings, surface, processQueued: async () => completeQueued(fs, "original analysis", "2026-08-11T10:00:00.000Z")
+    });
+    const mark = { style: "highlight", color: "#417bd2" } as const;
+    const highlight = await controller.capture({
+      type: "text", page: 1, selectedText: "passage", rects: [{ left: 10, top: 10, width: 20, height: 20 }]
+    }, mark);
+    const queue = new AnalysisQueue(fs, settings.annotationsRoot);
+    const originalRun = await queue.load(highlight.annotationId);
+    const originalMetadata = JSON.parse(await fs.readText(highlight.artifact.metadata));
+
+    await controller.setAnnotationColor(highlight.annotationId, "#D64C58");
+    await controller.setAnnotationColor(legacy.annotationId, "#258563");
+    expect(JSON.parse(await fs.readText(highlight.artifact.metadata))).toEqual({
+      ...originalMetadata, colorOverride: "#d64c58"
+    });
+    expect(await queue.load(highlight.annotationId)).toEqual(originalRun);
+    const reopened = new PdfWorkbenchController({ fs, settings, surface });
+    const { annotations } = await reopened.setCurrentPdf(pdfHash);
+    expect(annotations.find(({ annotationId }) => annotationId === highlight.annotationId)).toMatchObject({
+      textMark: mark, colorOverride: "#d64c58", analysisMarkdown: "original analysis"
+    });
+    expect(annotations.find(({ annotationId }) => annotationId === legacy.annotationId)).toMatchObject({
+      textMark: undefined, colorOverride: "#258563", rects: legacy.source.rects
+    });
+  });
+
+  it("exposes selected and rejected context for the current PDF inspector", async () => {
+    const fs = new InMemoryVaultFileSystem();
+    const pdfHash = await createPdfHash("same pdf context");
+    const otherPdfHash = await createPdfHash("other pdf context");
+    const current = await persistedRawAnnotation(fs, pdfHash, "current", 1, "2026-08-11T08:00:00.000Z");
+    const later = await persistedRawAnnotation(fs, pdfHash, "later", 2, "2026-08-11T08:05:00.000Z");
+    const other = await persistedRawAnnotation(fs, otherPdfHash, "other", 1, "2026-08-11T08:10:00.000Z");
+    const controller = new PdfWorkbenchController({
+      fs,
+      settings: DEFAULT_SETTINGS,
+      surface: new FakePdfSurface(pdfHash)
+    });
+    await controller.setCurrentPdf(pdfHash);
+    expect(controller.getState().annotations[0]?.textMark).toBeUndefined();
+
+    const inspector = await controller.inspectContext(current.annotationId);
+
+    expect(inspector.selected.map((item) => item.annotationId)).toContain(later.annotationId);
+    expect(inspector.rejected).toContainEqual({
+      annotationId: other.annotationId,
+      reason: "rejected because annotation belongs to a different PDF",
+      relevance: 0
+    });
+    expect(contextInspectorCounts(inspector)).toMatchObject({ selected: 3, rejected: 1 });
+  });
+
+  it("deletes the annotation and its queued rerun without affecting other annotations or reviving it on restart", async () => {
+    const fs = new InMemoryVaultFileSystem();
+    const pdfHash = await createPdfHash("pdf with deleted annotation");
+    const removed = await persistedRawAnnotation(fs, pdfHash, "remove", 1, "2026-08-11T08:00:00.000Z");
+    const kept = await persistedRawAnnotation(fs, pdfHash, "keep", 1, "2026-08-11T08:10:00.000Z");
+    const root = DEFAULT_SETTINGS.annotationsRoot;
+    const queue = new AnalysisQueue(fs, root);
+    await queue.enqueue(removed, "2026-08-11T09:00:00.000Z");
+    await completeQueued(fs, "original analysis", "2026-08-11T09:32:00.000Z");
+    await queue.enqueue(removed, "2026-08-11T10:00:00.000Z");
+    const running = await queue.acquire(removed.annotationId, "test", "2026-08-11T10:01:00.000Z", "2026-08-11T10:02:00.000Z");
+
+    const options = { fs, settings: DEFAULT_SETTINGS, surface: new FakePdfSurface(pdfHash) };
+    const controller = new PdfWorkbenchController(options);
+    await controller.setCurrentPdf(pdfHash);
+    await controller.inspectContext(removed.annotationId);
+    await controller.deleteAnnotation(removed.annotationId);
+
+    expect(currentPdfNotesOrder(controller.getState().annotations)).toEqual([kept.annotationId]);
+    expect(controller.getState().activeAnnotationId).toBe(kept.annotationId);
+    expect(controller.getState().contextInspector).toEqual({ selected: [], rejected: [] });
+    expect(await fs.exists(removed.artifact.metadata)).toBe(false);
+    expect(await fs.readText(`${root}/${pdfHash}/.deleted-${removed.annotationId}/analysis/analysis.md`)).toBe("original analysis");
+    expect(await queue.load(removed.annotationId)).toBeNull();
+    await expect(queue.complete(removed.annotationId, running.analysisRunId!, "2026-08-11T10:01:30.000Z")).rejects.toThrow("queue record not found");
+    expect(await queue.requeueCurrent(removed.annotationId, running.analysisRunId!, "2026-08-11T10:01:30.000Z")).toBeNull();
+    expect((await new PositionIndex(fs, root).load()).byAnnotationId[removed.annotationId]).toBeUndefined();
+
+    await new RecoveryStore(fs, root).recover("2026-08-11T10:03:00.000Z");
+    const reopened = new PdfWorkbenchController(options);
+    await reopened.setCurrentPdf(pdfHash);
+    expect(currentPdfNotesOrder(reopened.getState().annotations)).toEqual([kept.annotationId]);
+    const context = await reopened.inspectContext(kept.annotationId);
+    expect(context.selected.map((entry) => entry.annotationId)).not.toContain(removed.annotationId);
+  });
+});
+
+class FakePdfSurface implements PdfSurfaceAdapter {
+  readonly kind = "owned" as const;
+  readonly nativeEnabled = false;
+  readonly navigations: Array<{ readonly page: number }> = [];
+  private readonly transform: ViewportTransform = {
+    zoom: 1,
+    rotationDegrees: 0,
+    pageBox: { width: 612, height: 792 },
+    cropBox: { left: 0, top: 0, width: 612, height: 792 }
+  };
+
+  constructor(private readonly pdfHash: string) {}
+
+  mount(_container: HTMLElement, _source: PdfDocumentSource): Promise<readonly PdfPageDescriptor[]> {
+    return Promise.resolve([this.getPageDescriptor(1)]);
+  }
+
+  getPageTransform(): ViewportTransform {
+    return this.transform;
+  }
+
+  getPageDescriptor(page: number): PdfPageDescriptor {
+    return {
+      page,
+      label: `Page ${page}`,
+      transform: this.transform,
+      element: {} as HTMLElement,
+      textLayer: {} as HTMLElement,
+      overlayLayer: {} as HTMLElement
+    };
+  }
+
+  normalizeSelection(selection: PdfCaptureSelection) {
+    return import("../../src/integration/pdf/selection-normalizer").then(({ normalizePdfSelection }) => normalizePdfSelection(selection, {
+      pdfPath: "paper.pdf",
+      pdfHash: this.pdfHash,
+      transformForPage: () => this.transform,
+      capturePng: async (current) => current.type === "region" ? current.imagePng : new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])
+    }));
+  }
+
+  navigateTo(page: number): Promise<void> {
+    this.navigations.push({ page });
+    return Promise.resolve();
+  }
+
+  destroy(): void {
+    return;
+  }
+}
+
+async function completeQueued(fs: InMemoryVaultFileSystem, markdown: string, analysisCreatedAt: string): Promise<readonly AnalysisRunOutcome[]> {
+  const queue = new AnalysisQueue(fs, "PDF Notes");
+  const writer = new AnalysisArtifactWriter(fs, "PDF Notes");
+  const queued = (await queue.list()).filter((record) => record.status === "QUEUED" && record.analysisRunId);
+  const outcomes: AnalysisRunOutcome[] = [];
+  for (const record of queued) {
+    const acquired = await queue.acquire(record.annotationId, "pdf-workbench-test", "2026-08-11T09:30:00.000Z", "2026-08-11T09:31:00.000Z");
+    const artifacts = await writer.writeCurrent({
+      annotationId: acquired.annotationId,
+      analysisRunId: acquired.analysisRunId!,
+      analysisCreatedAt,
+      markdown,
+      imagePng: new Uint8Array([137, 80, 78, 71]),
+      contextManifest: { selected: [], rejected: [] }
+    });
+    outcomes.push({ annotationId: acquired.annotationId, analysisRunId: acquired.analysisRunId!, status: "completed", artifacts });
+  }
+  return outcomes;
+}
+
+async function persistedRawAnnotation(
+  fs: InMemoryVaultFileSystem,
+  pdfHash: string,
+  suffix: string,
+  page: number,
+  annotationCreatedAt: string
+): Promise<AnnotationMetadata> {
+  const store = new AnnotationStore(fs, "PDF Notes");
+  return store.commitRawAnnotation({
+    annotationCreatedAt,
+    annotationMarkdown: `# Annotation\n\n${suffix}\n`,
+    capturePng: new Uint8Array([137, 80, 78, 71, suffix.length]),
+    source: {
+      pdfPath: `${pdfHash}.pdf`,
+      pdfHash,
+      page,
+      rects: [{ left: 0.1, top: 0.2, width: 0.3, height: 0.1 }],
+      selectedText: suffix,
+      type: "text"
+    }
+  });
+}
+
+function viewModel(annotationId: string, analysisCreatedAt: string) {
+  return {
+    annotationId,
+    page: 1,
+    rects: [{ left: 0.1, top: 0.1, width: 0.1, height: 0.1 }],
+    type: "text" as const,
+    annotationCreatedAt: "2026-08-11T08:00:00.000Z",
+    status: "COMPLETED" as const,
+    analysisCreatedAt,
+    analysisMarkdown: annotationId,
+    freshnessDepth: 0
+  };
+}
+
+function sequenceNow(...values: readonly string[]): () => string {
+  let index = 0;
+  return () => values[Math.min(index++, values.length - 1)];
+}

@@ -1,0 +1,78 @@
+export function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  return Buffer.from(buffer).toString("base64");
+}
+
+export class Plugin {
+  app: unknown;
+  manifest: unknown;
+  private data: unknown = undefined;
+
+  constructor(app: unknown, manifest: unknown) {
+    this.app = app;
+    this.manifest = manifest;
+  }
+
+  addSettingTab(_settingTab: unknown): void {
+    return;
+  }
+
+  registerView(_type: string, _viewCreator: unknown): void {
+    return;
+  }
+
+  addCommand<T>(command: T): T {
+    return command;
+  }
+
+  registerEvent(_eventRef: unknown): void {
+    return;
+  }
+
+  async loadData(): Promise<unknown> {
+    return this.data;
+  }
+
+  async saveData(data: unknown): Promise<void> {
+    this.data = data;
+  }
+}
+
+export class PluginSettingTab {
+  app: unknown;
+  plugin: unknown;
+
+  constructor(app: unknown, plugin: unknown) {
+    this.app = app;
+    this.plugin = plugin;
+  }
+}
+
+export class Setting {
+  constructor(_containerEl: unknown) {}
+  setName(): this { return this; }
+  setDesc(): this { return this; }
+  addText(): this { return this; }
+  addSlider(): this { return this; }
+  addToggle(): this { return this; }
+  addButton(): this { return this; }
+}
+
+export class ItemView {
+  leaf: unknown;
+
+  constructor(leaf: unknown) {
+    this.leaf = leaf;
+  }
+}
+
+export class Notice {
+  constructor(readonly message: string) {}
+}
+
+export class TFile {
+  constructor(readonly path: string = "", readonly extension: string = "") {}
+}
+
+export async function loadPdfJs(): Promise<never> {
+  throw new Error("Obsidian loadPdfJs is unavailable in Vitest; inject loadPdfLibrary in tests.");
+}

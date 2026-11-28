@@ -1,0 +1,96 @@
+import { describe, expect, it } from "vitest";
+import type { App, Plugin } from "obsidian";
+import { DEFAULT_SETTINGS, deleteProviderProfile, loadSettings, normalizeSettings, ObsidianSecretStore, rememberProvider, saveSettings, selectProvider } from "../../src/settings/plugin-settings";
+
+describe("plugin settings", () => {
+  it("defaults gamma to 0.3 and keeps secrets out of persisted settings", () => {
+    const settings = normalizeSettings(DEFAULT_SETTINGS);
+
+    expect(settings.defaultGamma).toBe(0.3);
+    expect(JSON.stringify(settings)).not.toContain("apiKey");
+    expect(JSON.stringify(settings)).not.toContain("password");
+  });
+
+  it("rejects invalid gamma", () => {
+    expect(() => normalizeSettings({ ...DEFAULT_SETTINGS, defaultGamma: 1.1 })).toThrow("gamma");
+  });
+
+  it("chooses official endpoints and restores each provider's settings when switching", () => {
+    const custom = normalizeSettings({
+      ...DEFAULT_SETTINGS,
+      provider: { ...DEFAULT_SETTINGS.provider, providerId: "openai-compatible", endpoint: "http://localhost/chat/completions", model: "local" }
+    });
+    const miniMax = selectProvider(custom, "minimax-token-plan");
+    expect(miniMax.provider).toMatchObject({
+      apiFormat: "anthropic", endpoint: "https://api.minimax.cn/anthropic/v1/messages", model: "MiniMax-M3"
+    });
+    const international = normalizeSettings({
+      ...miniMax,
+      provider: { ...miniMax.provider, region: "global", apiFormat: "openai", model: "MiniMax-M3.1-Flash" }
+    });
+    const deepSeek = selectProvider(international, "deepseek");
+    expect(deepSeek.provider).toMatchObject({
+      apiFormat: "anthropic", endpoint: "https://api.deepseek.com/anthropic/v1/messages", model: "deepseek-flash"
+    });
+    expect(selectProvider(deepSeek, "minimax-token-plan").provider).toMatchObject({
+      apiFormat: "openai", endpoint: "https://api.minimax.io/v1/chat/completions", model: "MiniMax-M3.1-Flash"
+    });
+    expect(selectProvider(deepSeek, "custom").provider).toEqual(custom.provider);
+  });
+
+  it("keeps MiniMax, DeepSeek, and the legacy custom provider credentials separate", async () => {
+    const saved = new Map<string, string>();
+    const store = new ObsidianSecretStore({ secretStorage: {
+      getSecret: (id: string) => saved.get(id) ?? null,
+      setSecret: (id: string, value: string) => saved.set(id, value)
+    } } as unknown as App);
+
+    await store.setProviderApiKey("legacy");
+    expect(await store.getProviderApiKey("minimax-token-plan")).toBeNull();
+    await store.setProviderApiKey("minimax", "minimax-token-plan");
+    await store.setProviderApiKey("deepseek", "deepseek");
+    await store.deleteProviderApiKey("minimax-token-plan");
+
+    expect(await store.getProviderApiKey("minimax-token-plan")).toBeNull();
+    expect(await store.getProviderApiKey("deepseek")).toBe("deepseek");
+    expect(await store.getProviderApiKey("openai-compatible")).toBe("legacy");
+  });
+
+  it("saves the active connection immediately and restores it after reloading and switching", async () => {
+    let disk = "";
+    const plugin = {
+      saveData: async (settings: unknown) => { disk = JSON.stringify(settings); },
+      loadData: async () => JSON.parse(disk)
+    } as Plugin;
+    const selected = selectProvider(DEFAULT_SETTINGS, "deepseek");
+    const openai = normalizeSettings({
+      ...selected,
+      provider: { ...selected.provider, apiFormat: "openai", model: "deepseek-v4-pro" }
+    });
+    await saveSettings(plugin, rememberProvider(openai));
+
+    const reloaded = await loadSettings(plugin);
+    expect(reloaded.providerProfiles.deepseek).toMatchObject({
+      apiFormat: "openai", model: "deepseek-v4-pro", endpoint: "https://api.deepseek.com/chat/completions"
+    });
+    const miniMax = selectProvider(reloaded, "minimax-token-plan");
+    expect(selectProvider(miniMax, "deepseek").provider).toEqual(reloaded.provider);
+  });
+
+  it("deletes an inactive connection until it is explicitly saved again", async () => {
+    const miniMax = rememberProvider(selectProvider(DEFAULT_SETTINGS, "minimax-token-plan"));
+    const deepSeek = rememberProvider(selectProvider(miniMax, "deepseek"));
+    expect(deleteProviderProfile(deepSeek, "deepseek")).toBe(deepSeek);
+
+    const deleted = deleteProviderProfile(deepSeek, "minimax-token-plan");
+    const plugin = { loadData: async () => JSON.parse(JSON.stringify(deleted)) } as Plugin;
+    const reloaded = await loadSettings(plugin);
+    expect(reloaded.provider).toEqual(deepSeek.provider);
+    expect(reloaded.providerProfiles.deepseek).toEqual(deepSeek.providerProfiles.deepseek);
+    expect(reloaded.providerProfiles["minimax-token-plan"]).toBeNull();
+
+    const selected = selectProvider(reloaded, "minimax-token-plan");
+    expect(selectProvider(selected, "deepseek").providerProfiles["minimax-token-plan"]).toBeNull();
+    expect(rememberProvider(selected).providerProfiles["minimax-token-plan"]?.model).toBe("MiniMax-M3");
+  });
+});
