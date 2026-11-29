@@ -1,0 +1,7 @@
+/.jupyter/
+/.ipynb_checkpoints/
+/jupyter-runtime-*/
+/jupyter-yarn.cjs
+/jupyter-server.log
+/jupyter-server.err
+/*.png

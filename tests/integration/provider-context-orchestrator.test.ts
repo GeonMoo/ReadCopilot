@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { AgentOrchestrator } from "../../src/analysis/agent-orchestrator";
 import type { AnalysisProvider, AnalysisProviderRequest } from "../../src/analysis/provider/analysis-provider";
+import { createProviderConfig } from "../../src/analysis/provider/provider-config";
+import { ProviderClient } from "../../src/analysis/provider/provider-client";
 import { analysisArtifactDirectory, joinVaultPath } from "../../src/storage/vault-paths";
 import { DEFAULT_SETTINGS, selectProvider, type SecretStore } from "../../src/settings/plugin-settings";
 import { AnnotationStore } from "../../src/storage/annotation-store";
@@ -10,56 +12,88 @@ import type { AnnotationMetadata } from "../../src/domain/annotation";
 import { InMemoryVaultFileSystem } from "../helpers/in-memory-vault";
 
 describe("provider context orchestration", () => {
-  it("sends only current and same-PDF context, includes later annotations on re-analysis, and persists an inspectable manifest", async () => {
+  it("sends only current evidence initially, ranks reread evidence by text, and bounds searches at the HTTP boundary", async () => {
     const fs = new InMemoryVaultFileSystem();
-    const samePdfHash = await createPdfHash("same pdf bytes");
-    const current = await persistedRawAnnotation(fs, samePdfHash, "current", 1, "2026-08-11T14:00:00.000Z");
-    const later = await persistedRawAnnotation(fs, samePdfHash, "later", 3, "2026-08-11T14:10:00.000Z");
-    const otherPdf = await persistedRawAnnotation(fs, await createPdfHash("other pdf bytes"), "other", 1, "2026-08-11T14:20:00.000Z");
+    const hash = await createPdfHash("same pdf bytes");
+    const add = (text: string, page: number) => persistedRawAnnotation(fs, hash, text, page, "2026-08-11T14:00:00.000Z");
+    const current = await add("HybridLink architecture", 1);
+    const near = await add("unrelated training flows", 1);
+    const far = await add("HybridLink architecture diagram", 12);
+    const termOnly = await add("HybridLink explanation", 2);
+    const distant = await add("HybridLink recurrence", 35);
+    const overflow = await add("HybridLink notes", 45);
+    const interpretation = await add("Raw statement about layer counts", 30);
+    const extra = await add("Jacobian invariance", 25);
+    const extra2 = await add("Jacobian bound", 26);
+    const extra3 = await add("Jacobian derivation", 27);
+    const unrelated = await add("schedules and optimizer settings", 200);
+    const crossPdf = await persistedRawAnnotation(fs, await createPdfHash("other pdf bytes"), "RoutingSignature cross-PDF", 1, "2026-08-11T14:00:00.000Z");
+    const analysisDir = (annotation: AnnotationMetadata) => analysisArtifactDirectory("PDF Notes", annotation.source.pdfHash, annotation.annotationId);
+    await fs.mkdir(analysisDir(interpretation));
+    await fs.writeText(joinVaultPath(analysisDir(interpretation), "analysis.md"), "RoutingSignature is an earlier interpretation of the layers.");
     await fs.writeText("Agent Profile.md", "# Profile\n\nUse concise explanations.\n");
 
     const queue = new AnalysisQueue(fs, "PDF Notes");
     await queue.enqueue(current, "2026-08-11T15:00:00.000Z");
-    const provider = new CapturingProvider("first analysis");
+    const settings = { ...DEFAULT_SETTINGS, provider: { ...DEFAULT_SETTINGS.provider, endpoint: "https://provider.invalid", maxRetries: 0 } };
+    const answer = (markdown: string) => Response.json({ choices: [{ message: { content: markdown } }] });
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(answer("Prior self conclusion mentions RoutingSignature"))
+      .mockResolvedValueOnce(answer("SEARCH: RoutingSignature"))
+      .mockResolvedValueOnce(answer("SEARCH: RoutingSignature Jacobian"))
+      .mockResolvedValueOnce(answer("The available originals leave the derivation uncertain."));
+    const apiKey = "sk-SECRET-123456789";
     const orchestrator = new AgentOrchestrator({
-      fs,
-      settings: DEFAULT_SETTINGS,
-      secrets: new StaticSecretStore("sk-SECRET-123456789"),
-      ownerId: "test-worker",
-      provider,
-      now: sequenceNow("2026-08-11T15:00:01.000Z", "2026-08-11T15:00:02.000Z")
+      fs, settings, secrets: new StaticSecretStore(apiKey), ownerId: "test-worker",
+      provider: new ProviderClient({ config: createProviderConfig(settings), apiKey, fetchImpl })
     });
+    const body = (call: number) => JSON.parse(String(fetchImpl.mock.calls[call][1]?.body));
+    const payload = (call: number) => JSON.parse(body(call).messages.at(-1).content) as AnalysisProviderRequest["payload"];
+    const ids = (call: number) => payload(call).samePdfAnnotations.map((item) => item.annotationId);
 
-    const first = await orchestrator.processQueued();
-    expect(first.map((outcome) => outcome.status)).toEqual(["completed"]);
-    expect(provider.requests[0].payload.currentAnnotation.annotationId).toBe(current.annotationId);
-    expect(provider.requests[0].capturePng).toBeUndefined();
-    expect(provider.requests[0].payload.samePdfAnnotations.map((item) => item.annotationId)).toEqual([later.annotationId]);
-    expect(provider.requests[0].payload.samePdfAnnotations.map((item) => item.metadata.source.pdfHash)).toEqual([samePdfHash]);
-    expect(JSON.stringify(provider.requests[0].payload)).not.toContain(otherPdf.source.pdfHash);
+    expect(await orchestrator.processQueued()).toMatchObject([{ status: "completed" }]);
+    expect(payload(0).currentAnnotation.annotationId).toBe(current.annotationId);
+    expect(payload(0).profileNote.markdown).toContain("concise");
+    expect(ids(0)).toEqual([]);
+    expect(body(0).messages[0].content).not.toContain("SEARCH:");
 
-    provider.markdown = "second analysis";
     await queue.enqueue(current, "2026-08-11T16:00:00.000Z");
-    const second = await orchestrator.processQueued();
-    expect(second.map((outcome) => outcome.status)).toEqual(["completed"]);
-
-    const reanalysisPayload = provider.requests[1].payload;
-    expect(reanalysisPayload.previousAnalysis?.gamma).toBe(DEFAULT_SETTINGS.defaultGamma);
-    expect(reanalysisPayload.previousAnalysis?.weightedText).toContain("gamma=0.30");
-    expect(reanalysisPayload.previousAnalysis?.weightedText).toContain("first analysis");
-    expect(reanalysisPayload.samePdfAnnotations.map((item) => item.annotationId)).toEqual([later.annotationId]);
-    expect(reanalysisPayload.contextManifest.rejected).toContainEqual({
-      annotationId: otherPdf.annotationId,
-      reason: "rejected because annotation belongs to a different PDF",
-      relevance: 0
+    expect(await orchestrator.processQueued()).toMatchObject([{ status: "completed" }]);
+    expect(fetchImpl).toHaveBeenCalledTimes(4);
+    expect(ids(1)).toEqual([far.annotationId, termOnly.annotationId, distant.annotationId]);
+    expect(ids(2)).toEqual([...ids(1), interpretation.annotationId]);
+    expect(ids(3)).toEqual([...ids(2), extra.annotationId, extra2.annotationId]);
+    expect(payload(3).samePdfAnnotations[3]).toMatchObject({
+      rawMarkdown: expect.stringContaining("Raw statement about layer counts"),
+      historicalInterpretation: { label: "\u5386\u53f2\u89e3\u8bfb", excerpt: expect.stringContaining("RoutingSignature") }
     });
+    expect(body(3).messages[0].content).toContain("Historical interpretations");
+    expect(body(3).messages[0].content).not.toContain("SEARCH:");
+    for (const [, request] of fetchImpl.mock.calls) {
+      expect(String(request?.body)).not.toContain(crossPdf.annotationId);
+      expect(String(request?.body)).not.toContain("Prior self conclusion");
+    }
 
-    const analysisDir = analysisArtifactDirectory("PDF Notes", samePdfHash, current.annotationId);
-    expect(await fs.readText(joinVaultPath(analysisDir, "analysis.md"))).toBe("second analysis");
-    const manifest = JSON.parse(await fs.readText(joinVaultPath(analysisDir, "context-manifest.json")));
-    expect(manifest.selected.map((item: { annotationId: string }) => item.annotationId)).toContain(later.annotationId);
-    expect(manifest.rejected.map((item: { annotationId: string }) => item.annotationId)).toContain(otherPdf.annotationId);
-    expect([...fs.snapshot().values()].filter((value): value is string => typeof value === "string").join("\n")).not.toContain("sk-SECRET-123456789");
+    const directory = analysisDir(current);
+    const manifest = JSON.parse(await fs.readText(joinVaultPath(directory, "context-manifest.json")));
+    expect(manifest.rejected).toEqual(expect.arrayContaining([
+      expect.objectContaining({ annotationId: near.annotationId, relevance: 0 }),
+      expect.objectContaining({ annotationId: unrelated.annotationId, relevance: 0 }),
+      expect.objectContaining({ annotationId: overflow.annotationId, stage: "initial" }),
+      expect.objectContaining({ annotationId: extra3.annotationId, stage: "supplemental" })
+    ]));
+    expect(JSON.stringify(manifest)).not.toContain(crossPdf.annotationId);
+    const references = await fs.readText(joinVaultPath(directory, "references.md"));
+    expect(references).toContain(far.artifact.rawMarkdown);
+    expect(references).toContain("Raw statement about layer counts");
+    expect(references).toContain("RoutingSignature is an earlier interpretation");
+    const explanation = await fs.readText(joinVaultPath(directory, "analysis.md"));
+    expect(explanation).toContain("derivation uncertain");
+    expect(explanation).toContain(interpretation.artifact.rawMarkdown);
+    const [archive] = await fs.list(joinVaultPath(directory, "history"));
+    expect(await fs.readText(joinVaultPath(archive, "analysis.md"))).toContain("Prior self conclusion");
+    expect(await fs.readText(joinVaultPath(archive, "references.md"))).not.toContain(far.annotationId);
+    expect([...fs.snapshot().values()].filter((value): value is string => typeof value === "string").join("\n")).not.toContain(apiKey);
   });
 
   it("loads only the current stored region PNG for DeepSeek Flash, including after requeue", async () => {
@@ -80,7 +114,8 @@ describe("provider context orchestration", () => {
         type: "region"
       }
     });
-    await persistedRawAnnotation(fs, pdfHash, "context", 2, "2026-08-11T14:01:00.000Z");
+    const matching = await persistedRawAnnotation(fs, pdfHash, "HybridLink vision label", 12, "2026-08-11T14:01:00.000Z");
+    await persistedRawAnnotation(fs, pdfHash, "unrelated training", 1, "2026-08-11T14:02:00.000Z");
     const queue = new AnalysisQueue(fs, "PDF Notes");
     const provider = new CapturingProvider("figure explanation");
     const orchestrator = new AgentOrchestrator({
@@ -93,8 +128,8 @@ describe("provider context orchestration", () => {
       expect(await orchestrator.processQueued()).toMatchObject([{ status: "completed" }]);
       const request = provider.requests.at(-1)!;
       expect(request.capturePng).toEqual(capturePng.buffer);
-      expect(request.payload.samePdfAnnotations).toHaveLength(1);
-      expect(request.payload.samePdfAnnotations[0]).not.toHaveProperty("capturePng");
+      expect(request.payload.samePdfAnnotations.map((item) => item.annotationId)).toEqual(hour === "15" ? [] : [matching.annotationId]);
+      expect(request.payload.samePdfAnnotations.every((item) => !("capturePng" in item))).toBe(true);
     }
   });
 
@@ -188,9 +223,10 @@ class CapturingProvider implements AnalysisProvider {
 
   constructor(public markdown: string) {}
 
-  analyze(request: AnalysisProviderRequest): Promise<{ readonly markdown: string; readonly imagePng: Uint8Array }> {
+  async analyze(request: AnalysisProviderRequest): Promise<{ readonly markdown: string; readonly imagePng: Uint8Array }> {
+    if (request.capturePng) await request.prepareContext?.("The current architecture shows a HybridLink.");
     this.requests.push(request);
-    return Promise.resolve({ markdown: this.markdown, imagePng: new Uint8Array([137, 80, 78, 71]) });
+    return { markdown: this.markdown, imagePng: new Uint8Array([137, 80, 78, 71]) };
   }
 }
 
@@ -243,7 +279,7 @@ async function persistedRawAnnotation(
   page: number,
   annotationCreatedAt: string
 ): Promise<AnnotationMetadata> {
-  const selectedText = `provider context ${suffix}`;
+  const selectedText = suffix;
   const store = new AnnotationStore(fs, "PDF Notes");
   const record = await store.commitRawAnnotation({
     annotationCreatedAt,

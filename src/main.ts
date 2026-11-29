@@ -31,6 +31,7 @@ export default class PdfContextualAnnotationPlugin extends Plugin {
     await this.recoverStartupState();
     this.addSettingTab(new PdfContextualAnnotationSettingTab(this.app, this));
     this.registerView(PDF_WORKBENCH_VIEW_TYPE, (leaf) => new PdfWorkbenchView(leaf, this));
+    this.registerHoverLinkSource(PDF_WORKBENCH_VIEW_TYPE, { display: this.manifest.name, defaultMod: false });
     this.addCommand({
       id: "open-pdf-research-workbench",
       name: "Open PDF research workbench",

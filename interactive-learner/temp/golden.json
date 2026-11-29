@@ -1,0 +1,739 @@
+{
+  "samples": [
+    {
+      "annotationId": "ann-d81044386a9fce81335202d4",
+      "rawMarkdown": "> 租金合同按年调整。\n",
+      "metadata": {
+        "annotationId": "ann-d81044386a9fce81335202d4",
+        "source": {
+          "pdfHash": "2ee18379d255f84dcac3133b1d577cd6040a03edee2c681a4bf201b9db098805",
+          "pdfPath": "sample.pdf",
+          "page": 3,
+          "selectedText": "租金合同按年调整。",
+          "type": "text",
+          "rects": [
+            {
+              "left": 0.1,
+              "top": 0.2,
+              "width": 0.3,
+              "height": 0.1
+            }
+          ],
+          "textFingerprint": "text-093b34429441a9bbc2dd46289694c91f90c1e524e5d76454efe0e541a3450211"
+        },
+        "annotationCreatedAt": "2026-01-02T12:01:00.000Z",
+        "status": "PERSISTED",
+        "artifact": {
+          "rawMarkdown": "PDF Notes/2ee18379d255f84dcac3133b1d577cd6040a03edee2c681a4bf201b9db098805/annotations/ann-d81044386a9fce81335202d4/annotation.md",
+          "metadata": "PDF Notes/2ee18379d255f84dcac3133b1d577cd6040a03edee2c681a4bf201b9db098805/annotations/ann-d81044386a9fce81335202d4/metadata.json",
+          "capture": "PDF Notes/2ee18379d255f84dcac3133b1d577cd6040a03edee2c681a4bf201b9db098805/annotations/ann-d81044386a9fce81335202d4/capture.png"
+        },
+        "transformChain": {
+          "viewportToCanonical": [
+            "viewport/DOM rect -> zoom-neutral viewport rect: inverse zoom",
+            "zoom-neutral viewport rect -> unrotated page rect: inverse rotation",
+            "unrotated page rect -> crop-box page rect: subtract crop-box origin",
+            "crop-box page rect -> normalized crop-box rect: divide by crop-box width/height"
+          ],
+          "canonicalToViewport": [
+            "normalized crop-box rect -> crop-box page rect: multiply by crop-box width/height",
+            "crop-box page rect -> unrotated page rect: add crop-box origin",
+            "unrotated page rect -> rotated page rect: apply rotation",
+            "rotated page rect -> viewport/DOM rect: apply zoom"
+          ]
+        }
+      }
+    },
+    {
+      "annotationId": "ann-06e8312b2f899416093a21c4",
+      "rawMarkdown": "> 调整幅度上限为 5%。\n",
+      "metadata": {
+        "annotationId": "ann-06e8312b2f899416093a21c4",
+        "source": {
+          "pdfHash": "2ee18379d255f84dcac3133b1d577cd6040a03edee2c681a4bf201b9db098805",
+          "pdfPath": "sample.pdf",
+          "page": 3,
+          "selectedText": "调整幅度上限为 5%。",
+          "type": "text",
+          "rects": [
+            {
+              "left": 0.1,
+              "top": 0.2,
+              "width": 0.3,
+              "height": 0.1
+            }
+          ],
+          "textFingerprint": "text-329b65a430aa0c465e426c0461d30aff6767cd99bba45a5c5758746305b691d5"
+        },
+        "annotationCreatedAt": "2026-01-02T12:02:00.000Z",
+        "status": "PERSISTED",
+        "artifact": {
+          "rawMarkdown": "PDF Notes/2ee18379d255f84dcac3133b1d577cd6040a03edee2c681a4bf201b9db098805/annotations/ann-06e8312b2f899416093a21c4/annotation.md",
+          "metadata": "PDF Notes/2ee18379d255f84dcac3133b1d577cd6040a03edee2c681a4bf201b9db098805/annotations/ann-06e8312b2f899416093a21c4/metadata.json",
+          "capture": "PDF Notes/2ee18379d255f84dcac3133b1d577cd6040a03edee2c681a4bf201b9db098805/annotations/ann-06e8312b2f899416093a21c4/capture.png"
+        },
+        "transformChain": {
+          "viewportToCanonical": [
+            "viewport/DOM rect -> zoom-neutral viewport rect: inverse zoom",
+            "zoom-neutral viewport rect -> unrotated page rect: inverse rotation",
+            "unrotated page rect -> crop-box page rect: subtract crop-box origin",
+            "crop-box page rect -> normalized crop-box rect: divide by crop-box width/height"
+          ],
+          "canonicalToViewport": [
+            "normalized crop-box rect -> crop-box page rect: multiply by crop-box width/height",
+            "crop-box page rect -> unrotated page rect: add crop-box origin",
+            "unrotated page rect -> rotated page rect: apply rotation",
+            "rotated page rect -> viewport/DOM rect: apply zoom"
+          ]
+        }
+      }
+    },
+    {
+      "annotationId": "ann-8e94fa3481c584e3329f6290",
+      "rawMarkdown": "> 续签适用不同条款。\n",
+      "metadata": {
+        "annotationId": "ann-8e94fa3481c584e3329f6290",
+        "source": {
+          "pdfHash": "2ee18379d255f84dcac3133b1d577cd6040a03edee2c681a4bf201b9db098805",
+          "pdfPath": "sample.pdf",
+          "page": 5,
+          "selectedText": "续签适用不同条款。",
+          "type": "text",
+          "rects": [
+            {
+              "left": 0.1,
+              "top": 0.2,
+              "width": 0.3,
+              "height": 0.1
+            }
+          ],
+          "textFingerprint": "text-0e9cad833a00a16b76c92305ebf8f243ec14e4b6cf430856e586850345a3f172"
+        },
+        "annotationCreatedAt": "2026-01-02T12:03:00.000Z",
+        "status": "PERSISTED",
+        "artifact": {
+          "rawMarkdown": "PDF Notes/2ee18379d255f84dcac3133b1d577cd6040a03edee2c681a4bf201b9db098805/annotations/ann-8e94fa3481c584e3329f6290/annotation.md",
+          "metadata": "PDF Notes/2ee18379d255f84dcac3133b1d577cd6040a03edee2c681a4bf201b9db098805/annotations/ann-8e94fa3481c584e3329f6290/metadata.json",
+          "capture": "PDF Notes/2ee18379d255f84dcac3133b1d577cd6040a03edee2c681a4bf201b9db098805/annotations/ann-8e94fa3481c584e3329f6290/capture.png"
+        },
+        "transformChain": {
+          "viewportToCanonical": [
+            "viewport/DOM rect -> zoom-neutral viewport rect: inverse zoom",
+            "zoom-neutral viewport rect -> unrotated page rect: inverse rotation",
+            "unrotated page rect -> crop-box page rect: subtract crop-box origin",
+            "crop-box page rect -> normalized crop-box rect: divide by crop-box width/height"
+          ],
+          "canonicalToViewport": [
+            "normalized crop-box rect -> crop-box page rect: multiply by crop-box width/height",
+            "crop-box page rect -> unrotated page rect: add crop-box origin",
+            "unrotated page rect -> rotated page rect: apply rotation",
+            "rotated page rect -> viewport/DOM rect: apply zoom"
+          ]
+        }
+      }
+    },
+    {
+      "annotationId": "ann-8e69d5fb1053bf8096990bbd",
+      "rawMarkdown": "> 另一份 PDF 的独立条款。\n",
+      "metadata": {
+        "annotationId": "ann-8e69d5fb1053bf8096990bbd",
+        "source": {
+          "pdfHash": "ebb7859d17f3b2bf42e3f4984f95646fd84e6a1f2d6057294ec5353375c07109",
+          "pdfPath": "other.pdf",
+          "page": 3,
+          "selectedText": "另一份 PDF 的独立条款。",
+          "type": "text",
+          "rects": [
+            {
+              "left": 0.1,
+              "top": 0.2,
+              "width": 0.3,
+              "height": 0.1
+            }
+          ],
+          "textFingerprint": "text-3236a2da7cf934f54192139c049288ec5adaf8dd62b0214eaeec2d1bddf11001"
+        },
+        "annotationCreatedAt": "2026-01-02T12:04:00.000Z",
+        "status": "PERSISTED",
+        "artifact": {
+          "rawMarkdown": "PDF Notes/ebb7859d17f3b2bf42e3f4984f95646fd84e6a1f2d6057294ec5353375c07109/annotations/ann-8e69d5fb1053bf8096990bbd/annotation.md",
+          "metadata": "PDF Notes/ebb7859d17f3b2bf42e3f4984f95646fd84e6a1f2d6057294ec5353375c07109/annotations/ann-8e69d5fb1053bf8096990bbd/metadata.json",
+          "capture": "PDF Notes/ebb7859d17f3b2bf42e3f4984f95646fd84e6a1f2d6057294ec5353375c07109/annotations/ann-8e69d5fb1053bf8096990bbd/capture.png"
+        },
+        "transformChain": {
+          "viewportToCanonical": [
+            "viewport/DOM rect -> zoom-neutral viewport rect: inverse zoom",
+            "zoom-neutral viewport rect -> unrotated page rect: inverse rotation",
+            "unrotated page rect -> crop-box page rect: subtract crop-box origin",
+            "crop-box page rect -> normalized crop-box rect: divide by crop-box width/height"
+          ],
+          "canonicalToViewport": [
+            "normalized crop-box rect -> crop-box page rect: multiply by crop-box width/height",
+            "crop-box page rect -> unrotated page rect: add crop-box origin",
+            "unrotated page rect -> rotated page rect: apply rotation",
+            "rotated page rect -> viewport/DOM rect: apply zoom"
+          ]
+        }
+      }
+    }
+  ],
+  "profile": {
+    "path": "Agent Profile.md",
+    "markdown": "用中文解释，并引用页码。"
+  },
+  "cases": [
+    {
+      "name": "首次分析",
+      "input": {
+        "gamma": 0.3,
+        "maxSamePdf": null,
+        "previousMarkdown": null
+      },
+      "expected": {
+        "system": "Analyze the current PDF annotation using only the supplied same-PDF context and explicit profile note.",
+        "user": {
+          "analysisRunId": "run-bc696b268b3331105ebf7564aab8a6a73297da5eb7b409f45b3d38a47e82dc98",
+          "currentAnnotation": {
+            "annotationId": "ann-d81044386a9fce81335202d4",
+            "rawMarkdown": "> 租金合同按年调整。\n",
+            "metadata": {
+              "annotationId": "ann-d81044386a9fce81335202d4",
+              "source": {
+                "pdfHash": "2ee18379d255f84dcac3133b1d577cd6040a03edee2c681a4bf201b9db098805",
+                "pdfPath": "sample.pdf",
+                "page": 3,
+                "selectedText": "租金合同按年调整。",
+                "type": "text",
+                "rects": [
+                  {
+                    "left": 0.1,
+                    "top": 0.2,
+                    "width": 0.3,
+                    "height": 0.1
+                  }
+                ],
+                "textFingerprint": "text-093b34429441a9bbc2dd46289694c91f90c1e524e5d76454efe0e541a3450211"
+              },
+              "annotationCreatedAt": "2026-01-02T12:01:00.000Z",
+              "status": "PERSISTED",
+              "artifact": {
+                "rawMarkdown": "PDF Notes/2ee18379d255f84dcac3133b1d577cd6040a03edee2c681a4bf201b9db098805/annotations/ann-d81044386a9fce81335202d4/annotation.md",
+                "metadata": "PDF Notes/2ee18379d255f84dcac3133b1d577cd6040a03edee2c681a4bf201b9db098805/annotations/ann-d81044386a9fce81335202d4/metadata.json",
+                "capture": "PDF Notes/2ee18379d255f84dcac3133b1d577cd6040a03edee2c681a4bf201b9db098805/annotations/ann-d81044386a9fce81335202d4/capture.png"
+              },
+              "transformChain": {
+                "viewportToCanonical": [
+                  "viewport/DOM rect -> zoom-neutral viewport rect: inverse zoom",
+                  "zoom-neutral viewport rect -> unrotated page rect: inverse rotation",
+                  "unrotated page rect -> crop-box page rect: subtract crop-box origin",
+                  "crop-box page rect -> normalized crop-box rect: divide by crop-box width/height"
+                ],
+                "canonicalToViewport": [
+                  "normalized crop-box rect -> crop-box page rect: multiply by crop-box width/height",
+                  "crop-box page rect -> unrotated page rect: add crop-box origin",
+                  "unrotated page rect -> rotated page rect: apply rotation",
+                  "rotated page rect -> viewport/DOM rect: apply zoom"
+                ]
+              }
+            },
+            "relevance": 1,
+            "reason": "current annotation raw payload"
+          },
+          "samePdfAnnotations": [
+            {
+              "annotationId": "ann-06e8312b2f899416093a21c4",
+              "rawMarkdown": "> 调整幅度上限为 5%。\n",
+              "metadata": {
+                "annotationId": "ann-06e8312b2f899416093a21c4",
+                "source": {
+                  "pdfHash": "2ee18379d255f84dcac3133b1d577cd6040a03edee2c681a4bf201b9db098805",
+                  "pdfPath": "sample.pdf",
+                  "page": 3,
+                  "selectedText": "调整幅度上限为 5%。",
+                  "type": "text",
+                  "rects": [
+                    {
+                      "left": 0.1,
+                      "top": 0.2,
+                      "width": 0.3,
+                      "height": 0.1
+                    }
+                  ],
+                  "textFingerprint": "text-329b65a430aa0c465e426c0461d30aff6767cd99bba45a5c5758746305b691d5"
+                },
+                "annotationCreatedAt": "2026-01-02T12:02:00.000Z",
+                "status": "PERSISTED",
+                "artifact": {
+                  "rawMarkdown": "PDF Notes/2ee18379d255f84dcac3133b1d577cd6040a03edee2c681a4bf201b9db098805/annotations/ann-06e8312b2f899416093a21c4/annotation.md",
+                  "metadata": "PDF Notes/2ee18379d255f84dcac3133b1d577cd6040a03edee2c681a4bf201b9db098805/annotations/ann-06e8312b2f899416093a21c4/metadata.json",
+                  "capture": "PDF Notes/2ee18379d255f84dcac3133b1d577cd6040a03edee2c681a4bf201b9db098805/annotations/ann-06e8312b2f899416093a21c4/capture.png"
+                },
+                "transformChain": {
+                  "viewportToCanonical": [
+                    "viewport/DOM rect -> zoom-neutral viewport rect: inverse zoom",
+                    "zoom-neutral viewport rect -> unrotated page rect: inverse rotation",
+                    "unrotated page rect -> crop-box page rect: subtract crop-box origin",
+                    "crop-box page rect -> normalized crop-box rect: divide by crop-box width/height"
+                  ],
+                  "canonicalToViewport": [
+                    "normalized crop-box rect -> crop-box page rect: multiply by crop-box width/height",
+                    "crop-box page rect -> unrotated page rect: add crop-box origin",
+                    "unrotated page rect -> rotated page rect: apply rotation",
+                    "rotated page rect -> viewport/DOM rect: apply zoom"
+                  ]
+                }
+              },
+              "relevance": 1,
+              "reason": "same PDF and same page"
+            },
+            {
+              "annotationId": "ann-8e94fa3481c584e3329f6290",
+              "rawMarkdown": "> 续签适用不同条款。\n",
+              "metadata": {
+                "annotationId": "ann-8e94fa3481c584e3329f6290",
+                "source": {
+                  "pdfHash": "2ee18379d255f84dcac3133b1d577cd6040a03edee2c681a4bf201b9db098805",
+                  "pdfPath": "sample.pdf",
+                  "page": 5,
+                  "selectedText": "续签适用不同条款。",
+                  "type": "text",
+                  "rects": [
+                    {
+                      "left": 0.1,
+                      "top": 0.2,
+                      "width": 0.3,
+                      "height": 0.1
+                    }
+                  ],
+                  "textFingerprint": "text-0e9cad833a00a16b76c92305ebf8f243ec14e4b6cf430856e586850345a3f172"
+                },
+                "annotationCreatedAt": "2026-01-02T12:03:00.000Z",
+                "status": "PERSISTED",
+                "artifact": {
+                  "rawMarkdown": "PDF Notes/2ee18379d255f84dcac3133b1d577cd6040a03edee2c681a4bf201b9db098805/annotations/ann-8e94fa3481c584e3329f6290/annotation.md",
+                  "metadata": "PDF Notes/2ee18379d255f84dcac3133b1d577cd6040a03edee2c681a4bf201b9db098805/annotations/ann-8e94fa3481c584e3329f6290/metadata.json",
+                  "capture": "PDF Notes/2ee18379d255f84dcac3133b1d577cd6040a03edee2c681a4bf201b9db098805/annotations/ann-8e94fa3481c584e3329f6290/capture.png"
+                },
+                "transformChain": {
+                  "viewportToCanonical": [
+                    "viewport/DOM rect -> zoom-neutral viewport rect: inverse zoom",
+                    "zoom-neutral viewport rect -> unrotated page rect: inverse rotation",
+                    "unrotated page rect -> crop-box page rect: subtract crop-box origin",
+                    "crop-box page rect -> normalized crop-box rect: divide by crop-box width/height"
+                  ],
+                  "canonicalToViewport": [
+                    "normalized crop-box rect -> crop-box page rect: multiply by crop-box width/height",
+                    "crop-box page rect -> unrotated page rect: add crop-box origin",
+                    "unrotated page rect -> rotated page rect: apply rotation",
+                    "rotated page rect -> viewport/DOM rect: apply zoom"
+                  ]
+                }
+              },
+              "relevance": 0.3333333333333333,
+              "reason": "same PDF later annotation available for re-analysis"
+            }
+          ],
+          "profileNote": {
+            "path": "Agent Profile.md",
+            "markdown": "用中文解释，并引用页码。"
+          }
+        },
+        "manifest": {
+          "selected": [
+            {
+              "annotationId": "ann-d81044386a9fce81335202d4",
+              "reason": "current annotation raw payload",
+              "relevance": 1
+            },
+            {
+              "annotationId": "ann-06e8312b2f899416093a21c4",
+              "reason": "same PDF and same page",
+              "relevance": 1
+            },
+            {
+              "annotationId": "ann-8e94fa3481c584e3329f6290",
+              "reason": "same PDF later annotation available for re-analysis",
+              "relevance": 0.3333333333333333
+            },
+            {
+              "annotationId": "profile:Agent Profile.md",
+              "reason": "explicit profile note included",
+              "relevance": 1
+            }
+          ],
+          "rejected": [
+            {
+              "annotationId": "ann-8e69d5fb1053bf8096990bbd",
+              "reason": "rejected because annotation belongs to a different PDF",
+              "relevance": 0
+            }
+          ]
+        },
+        "savedMarkdown": "## 解读\n\n租金按年调整，年涨幅上限 5%。"
+      }
+    },
+    {
+      "name": "重新分析，gamma = 0",
+      "input": {
+        "gamma": 0,
+        "maxSamePdf": null,
+        "previousMarkdown": "## 解读\n\n租金按年调整，年涨幅上限 5%。"
+      },
+      "expected": {
+        "system": "Analyze the current PDF annotation using only the supplied same-PDF context and explicit profile note.",
+        "user": {
+          "analysisRunId": "run-5194b6b983639d636b54a311ebbcfa19e7eeee27924edb4085bd3d9add389089",
+          "currentAnnotation": {
+            "annotationId": "ann-d81044386a9fce81335202d4",
+            "rawMarkdown": "> 租金合同按年调整。\n",
+            "metadata": {
+              "annotationId": "ann-d81044386a9fce81335202d4",
+              "source": {
+                "pdfHash": "2ee18379d255f84dcac3133b1d577cd6040a03edee2c681a4bf201b9db098805",
+                "pdfPath": "sample.pdf",
+                "page": 3,
+                "selectedText": "租金合同按年调整。",
+                "type": "text",
+                "rects": [
+                  {
+                    "left": 0.1,
+                    "top": 0.2,
+                    "width": 0.3,
+                    "height": 0.1
+                  }
+                ],
+                "textFingerprint": "text-093b34429441a9bbc2dd46289694c91f90c1e524e5d76454efe0e541a3450211"
+              },
+              "annotationCreatedAt": "2026-01-02T12:01:00.000Z",
+              "status": "PERSISTED",
+              "artifact": {
+                "rawMarkdown": "PDF Notes/2ee18379d255f84dcac3133b1d577cd6040a03edee2c681a4bf201b9db098805/annotations/ann-d81044386a9fce81335202d4/annotation.md",
+                "metadata": "PDF Notes/2ee18379d255f84dcac3133b1d577cd6040a03edee2c681a4bf201b9db098805/annotations/ann-d81044386a9fce81335202d4/metadata.json",
+                "capture": "PDF Notes/2ee18379d255f84dcac3133b1d577cd6040a03edee2c681a4bf201b9db098805/annotations/ann-d81044386a9fce81335202d4/capture.png"
+              },
+              "transformChain": {
+                "viewportToCanonical": [
+                  "viewport/DOM rect -> zoom-neutral viewport rect: inverse zoom",
+                  "zoom-neutral viewport rect -> unrotated page rect: inverse rotation",
+                  "unrotated page rect -> crop-box page rect: subtract crop-box origin",
+                  "crop-box page rect -> normalized crop-box rect: divide by crop-box width/height"
+                ],
+                "canonicalToViewport": [
+                  "normalized crop-box rect -> crop-box page rect: multiply by crop-box width/height",
+                  "crop-box page rect -> unrotated page rect: add crop-box origin",
+                  "unrotated page rect -> rotated page rect: apply rotation",
+                  "rotated page rect -> viewport/DOM rect: apply zoom"
+                ]
+              }
+            },
+            "relevance": 1,
+            "reason": "current annotation raw payload"
+          },
+          "samePdfAnnotations": [
+            {
+              "annotationId": "ann-06e8312b2f899416093a21c4",
+              "rawMarkdown": "> 调整幅度上限为 5%。\n",
+              "metadata": {
+                "annotationId": "ann-06e8312b2f899416093a21c4",
+                "source": {
+                  "pdfHash": "2ee18379d255f84dcac3133b1d577cd6040a03edee2c681a4bf201b9db098805",
+                  "pdfPath": "sample.pdf",
+                  "page": 3,
+                  "selectedText": "调整幅度上限为 5%。",
+                  "type": "text",
+                  "rects": [
+                    {
+                      "left": 0.1,
+                      "top": 0.2,
+                      "width": 0.3,
+                      "height": 0.1
+                    }
+                  ],
+                  "textFingerprint": "text-329b65a430aa0c465e426c0461d30aff6767cd99bba45a5c5758746305b691d5"
+                },
+                "annotationCreatedAt": "2026-01-02T12:02:00.000Z",
+                "status": "PERSISTED",
+                "artifact": {
+                  "rawMarkdown": "PDF Notes/2ee18379d255f84dcac3133b1d577cd6040a03edee2c681a4bf201b9db098805/annotations/ann-06e8312b2f899416093a21c4/annotation.md",
+                  "metadata": "PDF Notes/2ee18379d255f84dcac3133b1d577cd6040a03edee2c681a4bf201b9db098805/annotations/ann-06e8312b2f899416093a21c4/metadata.json",
+                  "capture": "PDF Notes/2ee18379d255f84dcac3133b1d577cd6040a03edee2c681a4bf201b9db098805/annotations/ann-06e8312b2f899416093a21c4/capture.png"
+                },
+                "transformChain": {
+                  "viewportToCanonical": [
+                    "viewport/DOM rect -> zoom-neutral viewport rect: inverse zoom",
+                    "zoom-neutral viewport rect -> unrotated page rect: inverse rotation",
+                    "unrotated page rect -> crop-box page rect: subtract crop-box origin",
+                    "crop-box page rect -> normalized crop-box rect: divide by crop-box width/height"
+                  ],
+                  "canonicalToViewport": [
+                    "normalized crop-box rect -> crop-box page rect: multiply by crop-box width/height",
+                    "crop-box page rect -> unrotated page rect: add crop-box origin",
+                    "unrotated page rect -> rotated page rect: apply rotation",
+                    "rotated page rect -> viewport/DOM rect: apply zoom"
+                  ]
+                }
+              },
+              "relevance": 1,
+              "reason": "same PDF and same page"
+            },
+            {
+              "annotationId": "ann-8e94fa3481c584e3329f6290",
+              "rawMarkdown": "> 续签适用不同条款。\n",
+              "metadata": {
+                "annotationId": "ann-8e94fa3481c584e3329f6290",
+                "source": {
+                  "pdfHash": "2ee18379d255f84dcac3133b1d577cd6040a03edee2c681a4bf201b9db098805",
+                  "pdfPath": "sample.pdf",
+                  "page": 5,
+                  "selectedText": "续签适用不同条款。",
+                  "type": "text",
+                  "rects": [
+                    {
+                      "left": 0.1,
+                      "top": 0.2,
+                      "width": 0.3,
+                      "height": 0.1
+                    }
+                  ],
+                  "textFingerprint": "text-0e9cad833a00a16b76c92305ebf8f243ec14e4b6cf430856e586850345a3f172"
+                },
+                "annotationCreatedAt": "2026-01-02T12:03:00.000Z",
+                "status": "PERSISTED",
+                "artifact": {
+                  "rawMarkdown": "PDF Notes/2ee18379d255f84dcac3133b1d577cd6040a03edee2c681a4bf201b9db098805/annotations/ann-8e94fa3481c584e3329f6290/annotation.md",
+                  "metadata": "PDF Notes/2ee18379d255f84dcac3133b1d577cd6040a03edee2c681a4bf201b9db098805/annotations/ann-8e94fa3481c584e3329f6290/metadata.json",
+                  "capture": "PDF Notes/2ee18379d255f84dcac3133b1d577cd6040a03edee2c681a4bf201b9db098805/annotations/ann-8e94fa3481c584e3329f6290/capture.png"
+                },
+                "transformChain": {
+                  "viewportToCanonical": [
+                    "viewport/DOM rect -> zoom-neutral viewport rect: inverse zoom",
+                    "zoom-neutral viewport rect -> unrotated page rect: inverse rotation",
+                    "unrotated page rect -> crop-box page rect: subtract crop-box origin",
+                    "crop-box page rect -> normalized crop-box rect: divide by crop-box width/height"
+                  ],
+                  "canonicalToViewport": [
+                    "normalized crop-box rect -> crop-box page rect: multiply by crop-box width/height",
+                    "crop-box page rect -> unrotated page rect: add crop-box origin",
+                    "unrotated page rect -> rotated page rect: apply rotation",
+                    "rotated page rect -> viewport/DOM rect: apply zoom"
+                  ]
+                }
+              },
+              "relevance": 0.3333333333333333,
+              "reason": "same PDF later annotation available for re-analysis"
+            }
+          ],
+          "profileNote": {
+            "path": "Agent Profile.md",
+            "markdown": "用中文解释，并引用页码。"
+          },
+          "previousAnalysis": {
+            "annotationId": "ann-d81044386a9fce81335202d4",
+            "gamma": 0,
+            "weightedText": "Previous AI interpretation for ann-d81044386a9fce81335202d4. Weight gamma=0.00.\n\n## 解读\n\n租金按年调整，年涨幅上限 5%。"
+          }
+        },
+        "manifest": {
+          "selected": [
+            {
+              "annotationId": "ann-d81044386a9fce81335202d4",
+              "reason": "current annotation raw payload",
+              "relevance": 1
+            },
+            {
+              "annotationId": "ann-06e8312b2f899416093a21c4",
+              "reason": "same PDF and same page",
+              "relevance": 1
+            },
+            {
+              "annotationId": "ann-8e94fa3481c584e3329f6290",
+              "reason": "same PDF later annotation available for re-analysis",
+              "relevance": 0.3333333333333333
+            },
+            {
+              "annotationId": "profile:Agent Profile.md",
+              "reason": "explicit profile note included",
+              "relevance": 1
+            },
+            {
+              "annotationId": "previous-analysis:ann-d81044386a9fce81335202d4",
+              "reason": "previous analysis included with gamma 0.00",
+              "relevance": 0
+            }
+          ],
+          "rejected": [
+            {
+              "annotationId": "ann-8e69d5fb1053bf8096990bbd",
+              "reason": "rejected because annotation belongs to a different PDF",
+              "relevance": 0
+            }
+          ]
+        },
+        "savedMarkdown": "## 结论\n\n续签条款需单独核对。"
+      }
+    },
+    {
+      "name": "只收一条同 PDF 批注",
+      "input": {
+        "gamma": 0.8,
+        "maxSamePdf": 1,
+        "previousMarkdown": "## 结论\n\n续签条款需单独核对。"
+      },
+      "expected": {
+        "system": "Analyze the current PDF annotation using only the supplied same-PDF context and explicit profile note.",
+        "user": {
+          "analysisRunId": "budget-fixture",
+          "currentAnnotation": {
+            "annotationId": "ann-d81044386a9fce81335202d4",
+            "rawMarkdown": "> 租金合同按年调整。\n",
+            "metadata": {
+              "annotationId": "ann-d81044386a9fce81335202d4",
+              "source": {
+                "pdfHash": "2ee18379d255f84dcac3133b1d577cd6040a03edee2c681a4bf201b9db098805",
+                "pdfPath": "sample.pdf",
+                "page": 3,
+                "selectedText": "租金合同按年调整。",
+                "type": "text",
+                "rects": [
+                  {
+                    "left": 0.1,
+                    "top": 0.2,
+                    "width": 0.3,
+                    "height": 0.1
+                  }
+                ],
+                "textFingerprint": "text-093b34429441a9bbc2dd46289694c91f90c1e524e5d76454efe0e541a3450211"
+              },
+              "annotationCreatedAt": "2026-01-02T12:01:00.000Z",
+              "status": "PERSISTED",
+              "artifact": {
+                "rawMarkdown": "PDF Notes/2ee18379d255f84dcac3133b1d577cd6040a03edee2c681a4bf201b9db098805/annotations/ann-d81044386a9fce81335202d4/annotation.md",
+                "metadata": "PDF Notes/2ee18379d255f84dcac3133b1d577cd6040a03edee2c681a4bf201b9db098805/annotations/ann-d81044386a9fce81335202d4/metadata.json",
+                "capture": "PDF Notes/2ee18379d255f84dcac3133b1d577cd6040a03edee2c681a4bf201b9db098805/annotations/ann-d81044386a9fce81335202d4/capture.png"
+              },
+              "transformChain": {
+                "viewportToCanonical": [
+                  "viewport/DOM rect -> zoom-neutral viewport rect: inverse zoom",
+                  "zoom-neutral viewport rect -> unrotated page rect: inverse rotation",
+                  "unrotated page rect -> crop-box page rect: subtract crop-box origin",
+                  "crop-box page rect -> normalized crop-box rect: divide by crop-box width/height"
+                ],
+                "canonicalToViewport": [
+                  "normalized crop-box rect -> crop-box page rect: multiply by crop-box width/height",
+                  "crop-box page rect -> unrotated page rect: add crop-box origin",
+                  "unrotated page rect -> rotated page rect: apply rotation",
+                  "rotated page rect -> viewport/DOM rect: apply zoom"
+                ]
+              }
+            },
+            "relevance": 1,
+            "reason": "current annotation raw payload"
+          },
+          "samePdfAnnotations": [
+            {
+              "annotationId": "ann-06e8312b2f899416093a21c4",
+              "rawMarkdown": "> 调整幅度上限为 5%。\n",
+              "metadata": {
+                "annotationId": "ann-06e8312b2f899416093a21c4",
+                "source": {
+                  "pdfHash": "2ee18379d255f84dcac3133b1d577cd6040a03edee2c681a4bf201b9db098805",
+                  "pdfPath": "sample.pdf",
+                  "page": 3,
+                  "selectedText": "调整幅度上限为 5%。",
+                  "type": "text",
+                  "rects": [
+                    {
+                      "left": 0.1,
+                      "top": 0.2,
+                      "width": 0.3,
+                      "height": 0.1
+                    }
+                  ],
+                  "textFingerprint": "text-329b65a430aa0c465e426c0461d30aff6767cd99bba45a5c5758746305b691d5"
+                },
+                "annotationCreatedAt": "2026-01-02T12:02:00.000Z",
+                "status": "PERSISTED",
+                "artifact": {
+                  "rawMarkdown": "PDF Notes/2ee18379d255f84dcac3133b1d577cd6040a03edee2c681a4bf201b9db098805/annotations/ann-06e8312b2f899416093a21c4/annotation.md",
+                  "metadata": "PDF Notes/2ee18379d255f84dcac3133b1d577cd6040a03edee2c681a4bf201b9db098805/annotations/ann-06e8312b2f899416093a21c4/metadata.json",
+                  "capture": "PDF Notes/2ee18379d255f84dcac3133b1d577cd6040a03edee2c681a4bf201b9db098805/annotations/ann-06e8312b2f899416093a21c4/capture.png"
+                },
+                "transformChain": {
+                  "viewportToCanonical": [
+                    "viewport/DOM rect -> zoom-neutral viewport rect: inverse zoom",
+                    "zoom-neutral viewport rect -> unrotated page rect: inverse rotation",
+                    "unrotated page rect -> crop-box page rect: subtract crop-box origin",
+                    "crop-box page rect -> normalized crop-box rect: divide by crop-box width/height"
+                  ],
+                  "canonicalToViewport": [
+                    "normalized crop-box rect -> crop-box page rect: multiply by crop-box width/height",
+                    "crop-box page rect -> unrotated page rect: add crop-box origin",
+                    "unrotated page rect -> rotated page rect: apply rotation",
+                    "rotated page rect -> viewport/DOM rect: apply zoom"
+                  ]
+                }
+              },
+              "relevance": 1,
+              "reason": "same PDF and same page"
+            }
+          ],
+          "profileNote": {
+            "path": "Agent Profile.md",
+            "markdown": "用中文解释，并引用页码。"
+          },
+          "previousAnalysis": {
+            "annotationId": "ann-d81044386a9fce81335202d4",
+            "gamma": 0.8,
+            "weightedText": "Previous AI interpretation for ann-d81044386a9fce81335202d4. Weight gamma=0.80.\n\n## 结论\n\n续签条款需单独核对。"
+          }
+        },
+        "manifest": {
+          "selected": [
+            {
+              "annotationId": "ann-d81044386a9fce81335202d4",
+              "reason": "current annotation raw payload",
+              "relevance": 1
+            },
+            {
+              "annotationId": "ann-06e8312b2f899416093a21c4",
+              "reason": "same PDF and same page",
+              "relevance": 1
+            },
+            {
+              "annotationId": "profile:Agent Profile.md",
+              "reason": "explicit profile note included",
+              "relevance": 1
+            },
+            {
+              "annotationId": "previous-analysis:ann-d81044386a9fce81335202d4",
+              "reason": "previous analysis included with gamma 0.80",
+              "relevance": 0.8
+            }
+          ],
+          "rejected": [
+            {
+              "annotationId": "ann-8e94fa3481c584e3329f6290",
+              "reason": "same-PDF annotation outside context budget",
+              "relevance": 0.3333333333333333
+            },
+            {
+              "annotationId": "ann-8e69d5fb1053bf8096990bbd",
+              "reason": "rejected because annotation belongs to a different PDF",
+              "relevance": 0
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "provenance": {
+    "mode": "original TypeScript runtime with mocked fetch and in-memory vault",
+    "sourceRevision": "e59e2042c668914232dc91a0fe57f67a95f897cb",
+    "command": "node interactive-learner/temp/export-golden.mjs",
+    "limitations": [
+      "Text annotations and OpenAI-format request only",
+      "Fixed mock responses",
+      "Budget case calls selector directly and skips the writer"
+    ]
+  }
+}

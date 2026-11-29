@@ -10,7 +10,7 @@
 - 插件使用自带的 PDF.js 工作台渲染 PDF，当前没有接入 Obsidian 原生 PDF viewer 的 annotation adapter。
 - 仓库目前没有发布到 Community Plugins，也没有提供 release ZIP；从源码安装请按下面的手动安装步骤操作。
 - 设置页提供 MiniMax Token Plan、DeepSeek API 和自定义服务，可在 Anthropic Messages 与 OpenAI Chat Completions 间切换。
-- 核心层已经支持 re-analysis，但当前工作台还没有单独的 `Re-analyze` 按钮；只改变工作台中的 gamma 滑块不会自动重新请求已有标注。
+- 工作台的 `Conclusion` 标题右侧提供编辑和重新生成图标，悬停时显示操作名称。
 
 ## 安装
 
@@ -68,7 +68,6 @@ Copy-Item dist/main.js, dist/manifest.json, dist/styles.css $plugin -Force
 | --- | --- | --- |
 | `Annotations root` | `PDF Notes` | 标注原始 bundle、队列和位置索引的 Vault 内目录。必须是 Vault-relative 路径，不能填绝对路径或包含 `..`。 |
 | `Profile note` | `Agent Profile.md` | 明确提供给分析 agent 的个人背景、阅读目标、术语偏好等。插件不会自动搜索整个 Vault。 |
-| `Default gamma` | `0.3` | 重新分析时旧 AI 解释的权重，范围为 `0` 到 `1`。gamma 不会衰减原始标注。 |
 | `Provider API key` | 空 | 输入后点击 **Save configuration** 或按回车。每个服务商的密钥独立保存在 Obsidian `SecretStorage`。点击 **Clear key** 清除当前服务商的密钥。 |
 
 建议在 Vault 根目录创建 `Agent Profile.md`，例如：
@@ -159,30 +158,32 @@ PDF Notes/
 │           └── analysis/
 │               ├── analysis.md
 │               ├── analysis.png
-│               └── context-manifest.json
+│               ├── context-manifest.json
+│               └── history/<归档时间>/
+│                   ├── analysis.md
+│                   ├── analysis.png
+│                   ├── context-manifest.json
+│                   └── references.md
 ├── queue/
 │   └── <annotation-id>.json
 └── position-index.json
 ```
 
-- `annotation.md`：不可变的原始标注文本或区域描述。
+- `annotation.md`：原始标注文本或区域描述，包含指向源 PDF 的 Obsidian 双链。
 - `metadata.json`：PDF hash、页码、坐标、创建时间和 artifact 路径。
 - `capture.png`：文字选区或区域的截图。
-- `analysis/analysis.md`：provider 返回的当前解释，重新分析时更新。
+- `analysis/analysis.md`：最新解释，末尾用 Obsidian 双链列出本次使用的原始批注。侧边栏读取此文件。
 - `analysis/analysis.png`：分析图像产物；v0.1 主要用于保持 artifact 契约，文字解释请以 `analysis.md` 为准。
 - `context-manifest.json`：本次分析选择了哪些上下文、为什么选择，以及哪些内容被拒绝。
+- `analysis/references.md`：本版本已采用和未采用的材料及其理由。
+- `analysis/history/`：每次重新分析成功后，按归档时间保留上一份最后保存的解释、图片、上下文记录和引用明细。
 - `queue/` 与 `position-index.json`：插件内部的持久化队列和定位索引，请不要手动改名或删除。
 
 插件启动时会检查过期的 `ANALYZING` lease、修复 staging bundle、重建位置索引并补齐缺失的队列记录。不要删除 `PDF Notes` 下的内部文件来“清空状态”；如果要清理数据，请先备份并按 annotation bundle 目录处理。
 
 ## 隐私与数据边界
 
-每次分析最多使用以下内容：
-
-1. 当前 PDF 标注的原始内容和位置元数据；
-2. 同一 PDF 的其他标注；
-3. 配置的 Profile note；
-4. 该标注已有的旧 `analysis.md`（按 gamma 加权）。
+首次解释使用当前标注及其可用图像。重读按文本匹配挑选最多 3 条同 PDF 的其他标注，页距用于打破相近匹配的平局。模型可发起最多 2 次补充搜索，合计新增最多 3 条原始标注。搜索也会匹配其他标注的最新 AI 结论，并把采用的摘录标记为「历史解读」。当前标注自己的旧结论可在「版本历史」中查阅。配置的 Profile note 用于调整讲解方式。
 
 插件不会为了分析而扫描整个 Vault，也不会把其他 PDF 的标注发送给 provider。若使用远程 endpoint，上述内容仍会发送到你配置的服务，请先确认该服务的隐私策略。API key 保存在 Obsidian `SecretStorage`，错误信息会尽量脱敏。
 
@@ -207,9 +208,9 @@ PDF Notes/
 
 确认文件路径与设置中的 `Profile note` 完全一致，并且使用 Vault-relative 路径。例如 `Research/Agent Profile.md` 是有效路径，`C:\...`、`/absolute/path` 和包含 `..` 的路径无效。
 
-### 修改 gamma 后旧标注没有变化
+### 查看旧解释和引用明细
 
-这是当前版本的已知限制：工作台滑块目前只显示 gamma 控件，尚未提供可点击的 `Re-analyze` 操作。首次捕获会使用设置中的 `Default gamma`；现有标注的重新分析入口将在后续版本补齐。
+在标注结论下打开「版本历史」，可以查看首次解释及各次重读解释。「引用明细」打开该版本使用的材料。在桌面启用 Obsidian 的「页面预览」后，也可以悬停阅读。
 
 ## 开发者验证
 

@@ -13,14 +13,12 @@ export interface ProviderPolicy {
 export type ProviderPayloadScope =
   | "current-annotation"
   | "current-pdf-context"
-  | "explicit-profile-note"
-  | "previous-analysis-weighted-by-gamma";
+  | "explicit-profile-note";
 
 export const DEFAULT_PROVIDER_PAYLOAD_SCOPE: readonly ProviderPayloadScope[] = [
   "current-annotation",
   "current-pdf-context",
-  "explicit-profile-note",
-  "previous-analysis-weighted-by-gamma"
+  "explicit-profile-note"
 ];
 
 export const DEFAULT_PROVIDER_POLICY: ProviderPolicy = {

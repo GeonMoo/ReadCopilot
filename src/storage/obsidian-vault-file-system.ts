@@ -42,7 +42,13 @@ export class ObsidianVaultFileSystem implements VaultFileSystem {
     return this.vault.adapter.rename(from, to);
   }
 
-  remove(path: string): Promise<void> {
-    return this.vault.adapter.remove(path);
+  async remove(path: string): Promise<void> {
+    const adapter = this.vault.adapter;
+    const entry = await adapter.stat(path);
+    if (entry?.type === "folder") {
+      await adapter.rmdir(path, true);
+    } else if (entry?.type === "file") {
+      await adapter.remove(path);
+    }
   }
 }

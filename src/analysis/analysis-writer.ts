@@ -3,6 +3,7 @@ import type { ContextManifest } from "../domain/context-manifest";
 import { AnalysisQueue } from "../queue/analysis-queue";
 import { analysisArtifactDirectory, joinVaultPath } from "../storage/vault-paths";
 import type { VaultFileSystem } from "../storage/write-plan";
+import { referencesMarkdown } from "./references-markdown";
 
 export interface AnalysisArtifactWriteInput {
   readonly annotationId: string;
@@ -17,6 +18,7 @@ export interface AnalysisArtifactRefs {
   readonly markdown: string;
   readonly image: string;
   readonly contextManifest?: string;
+  readonly references: string;
 }
 
 export class AnalysisArtifactWriter {
@@ -32,8 +34,9 @@ export class AnalysisArtifactWriter {
       const markdown = joinVaultPath(directory, "analysis.md");
       const image = joinVaultPath(directory, "analysis.png");
       const contextManifest = joinVaultPath(directory, "context-manifest.json");
+      const references = joinVaultPath(directory, "references.md");
       await this.replaceBundle(directory, input);
-      return { markdown, image, contextManifest };
+      return { markdown, image, contextManifest, references };
     });
     return artifacts;
   }
@@ -42,13 +45,25 @@ export class AnalysisArtifactWriter {
     const stage = `${directory}.${input.analysisRunId}.tmp`;
     const backup = `${directory}.bak`;
     await this.reconcileBundle(directory);
+    const currentManifest = joinVaultPath(directory, "context-manifest.json");
+    if (await this.fs.exists(currentManifest)) {
+      const content = await this.fs.readText(currentManifest);
+      try {
+        const saved = JSON.parse(content) as ContextManifest | null;
+        if (saved?.analysisRunId === input.analysisRunId) return;
+      } catch (error) {
+        if (!(error instanceof SyntaxError)) throw error;
+      }
+    }
     if (await this.fs.exists(stage)) {
       await this.fs.remove(stage);
     }
     await this.fs.mkdir(stage);
     await this.fs.writeText(joinVaultPath(stage, "analysis.md"), input.markdown);
     await this.fs.writeBinary(joinVaultPath(stage, "analysis.png"), input.imagePng);
-    await this.fs.writeText(joinVaultPath(stage, "context-manifest.json"), `${JSON.stringify(input.contextManifest ?? { selected: [], rejected: [] }, null, 2)}\n`);
+    const manifest = { ...(input.contextManifest ?? { selected: [], rejected: [] }), analysisRunId: input.analysisRunId };
+    await this.fs.writeText(joinVaultPath(stage, "context-manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
+    await this.fs.writeText(joinVaultPath(stage, "references.md"), referencesMarkdown(manifest));
 
     if (!(await this.fs.exists(directory))) {
       try {
@@ -62,9 +77,6 @@ export class AnalysisArtifactWriter {
       return;
     }
 
-    if (await this.fs.exists(backup)) {
-      await this.fs.remove(backup);
-    }
     await this.fs.rename(directory, backup);
     try {
       await this.fs.rename(stage, directory);
@@ -77,9 +89,7 @@ export class AnalysisArtifactWriter {
       }
       throw error;
     }
-    if (await this.fs.exists(backup)) {
-      await this.fs.remove(backup);
-    }
+    await archiveAnalysisBackup(this.fs, directory, backup);
   }
 
   async reconcileBundle(directory: string): Promise<void> {
@@ -89,17 +99,32 @@ export class AnalysisArtifactWriter {
 
 export async function reconcileAnalysisBundle(fs: VaultFileSystem, directory: string): Promise<void> {
   const backup = `${directory}.bak`;
-  if (await fs.exists(directory)) {
-    if (await fs.exists(backup)) {
-      await fs.remove(backup);
-    }
-    await removeStagedBundles(fs, directory);
-    return;
-  }
   if (await fs.exists(backup)) {
-    await fs.rename(backup, directory);
+    if (await fs.exists(directory)) {
+      await archiveAnalysisBackup(fs, directory, backup);
+    } else {
+      await fs.rename(backup, directory);
+    }
   }
   await removeStagedBundles(fs, directory);
+}
+
+async function archiveAnalysisBackup(fs: VaultFileSystem, directory: string, backup: string): Promise<void> {
+  const history = joinVaultPath(directory, "history");
+  const previousHistory = joinVaultPath(backup, "history");
+  // Carry earlier versions forward before archiving the previous current bundle.
+  if (await fs.exists(previousHistory)) {
+    await fs.rename(previousHistory, history);
+  } else if (!(await fs.exists(history))) {
+    await fs.mkdir(history);
+  }
+
+  const timestamp = new Date().toISOString().replace(/:/g, "-");
+  let version = joinVaultPath(history, timestamp);
+  for (let suffix = 2; await fs.exists(version); suffix += 1) {
+    version = joinVaultPath(history, `${timestamp}-${suffix}`);
+  }
+  await fs.rename(backup, version);
 }
 
 async function removeStagedBundles(fs: VaultFileSystem, directory: string): Promise<void> {

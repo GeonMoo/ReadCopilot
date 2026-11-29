@@ -2,11 +2,17 @@ export interface ContextDecision {
   readonly annotationId: string;
   readonly reason: string;
   readonly relevance: number;
+  readonly stage?: "current" | "initial" | "supplemental" | "profile";
+  readonly page?: number;
+  readonly path?: string;
+  readonly excerpt?: string;
+  readonly historicalExcerpt?: string;
 }
 
 export interface ContextManifest {
   readonly selected: readonly ContextDecision[];
   readonly rejected: readonly ContextDecision[];
+  readonly analysisRunId?: string;
 }
 
 export function assertContextManifest(manifest: ContextManifest): void {

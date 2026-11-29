@@ -62,8 +62,12 @@ export class InMemoryVaultFileSystem implements VaultFileSystem {
 
   async rename(from: string, to: string): Promise<void> {
     if (this.dirs.has(from)) {
-      this.dirs.delete(from);
-      this.dirs.add(to);
+      for (const path of [...this.dirs]) {
+        if (path === from || path.startsWith(`${from}/`)) {
+          this.dirs.delete(path);
+          this.dirs.add(to + path.slice(from.length));
+        }
+      }
       const moving = [...this.files.entries()].filter(([path]) => path === from || path.startsWith(`${from}/`));
       for (const [path, value] of moving) {
         this.files.delete(path);
@@ -81,7 +85,11 @@ export class InMemoryVaultFileSystem implements VaultFileSystem {
   }
 
   async remove(path: string): Promise<void> {
-    this.dirs.delete(path);
+    for (const dir of [...this.dirs]) {
+      if (dir === path || dir.startsWith(`${path}/`)) {
+        this.dirs.delete(dir);
+      }
+    }
     for (const file of [...this.files.keys()]) {
       if (file === path || file.startsWith(`${path}/`)) {
         this.files.delete(file);

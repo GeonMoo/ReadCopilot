@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import PdfContextualAnnotationPlugin from "../../src/main";
+import { AnalysisArtifactWriter } from "../../src/analysis/analysis-writer";
 import { createPdfHash } from "../../src/domain/annotation";
 import type { AnnotationMetadata } from "../../src/domain/annotation";
 import { AnalysisQueue } from "../../src/queue/analysis-queue";
@@ -7,7 +8,8 @@ import { QueuePersistence } from "../../src/queue/queue-persistence";
 import { ContextSelector } from "../../src/analysis/context-selector";
 import { AnnotationStore } from "../../src/storage/annotation-store";
 import { PositionIndex } from "../../src/storage/position-index";
-import { annotationDirectory, queueRecordPath } from "../../src/storage/vault-paths";
+import { analysisArtifactDirectory, annotationDirectory, joinVaultPath, queueRecordPath } from "../../src/storage/vault-paths";
+import { ObsidianVaultFileSystem } from "../../src/storage/obsidian-vault-file-system";
 import { InMemoryVaultFileSystem } from "../helpers/in-memory-vault";
 
 describe("plugin startup recovery", () => {
@@ -65,8 +67,7 @@ describe("plugin startup recovery", () => {
     await expect(new ContextSelector(fs, "PDF Notes").select({
       annotationId: survivor.annotationId,
       pdfHash,
-      profileNotePath: "profile.md",
-      gamma: 0.3
+      profileNotePath: "profile.md"
     })).resolves.toMatchObject({
       payload: {
         currentAnnotation: {
@@ -90,6 +91,42 @@ describe("plugin startup recovery", () => {
 
     await expect(plugin.onload()).rejects.toThrow("startup recovery failed");
     expect(events).toEqual([]);
+  });
+
+  it("retries analysis with an existing backup folder through the Obsidian adapter", async () => {
+    const fs = new InMemoryVaultFileSystem();
+    const vaultFs = new ObsidianVaultFileSystem({ adapter: new FakeVaultAdapter(fs) } as never);
+    const pdfHash = await createPdfHash("analysis backup recovery pdf");
+    const metadata = await persistedRawAnnotationForPdf(fs, pdfHash, "retry");
+    const directory = analysisArtifactDirectory("PDF Notes", pdfHash, metadata.annotationId);
+    const backup = `${directory}.bak`;
+    await fs.mkdir(directory);
+    await fs.mkdir(backup);
+    const earlierArchive = joinVaultPath(backup, "history", "earlier");
+    await fs.mkdir(joinVaultPath(backup, "history"));
+    await fs.mkdir(earlierArchive);
+    await fs.writeText(joinVaultPath(earlierArchive, "analysis.md"), "already archived analysis");
+    await fs.writeText(joinVaultPath(directory, "analysis.md"), "previous analysis");
+    await fs.writeText(joinVaultPath(backup, "analysis.md"), "older analysis");
+
+    const queue = new AnalysisQueue(vaultFs, "PDF Notes");
+    await queue.enqueue(metadata, "2026-08-11T14:00:00.000Z");
+    const run = await queue.acquire(metadata.annotationId, "retry-test", "2026-08-11T14:01:00.000Z", "2026-08-11T14:02:00.000Z");
+    const artifacts = await new AnalysisArtifactWriter(vaultFs, "PDF Notes").writeCurrent({
+      annotationId: metadata.annotationId,
+      analysisRunId: run.analysisRunId!,
+      analysisCreatedAt: "2026-08-11T14:01:30.000Z",
+      markdown: "retried analysis",
+      imagePng: new Uint8Array([137, 80, 78, 71])
+    });
+
+    expect(await fs.readText(artifacts.markdown)).toBe("retried analysis");
+    expect(await fs.exists(backup)).toBe(false);
+    const history = await fs.list(joinVaultPath(directory, "history"));
+    expect(await Promise.all(history.map((path) => fs.readText(joinVaultPath(path, "analysis.md"))))).toEqual([
+      "already archived analysis", "older analysis", "previous analysis"
+    ]);
+    expect((await queue.load(metadata.annotationId))?.status).toBe("COMPLETED");
   });
 });
 
@@ -165,7 +202,22 @@ class FakeVaultAdapter {
   writeBinary(path: string, content: ArrayBuffer): Promise<void> { return this.fs.writeBinary(path, new Uint8Array(content)); }
   read(path: string): Promise<string> { return this.fs.readText(path); }
   rename(from: string, to: string): Promise<void> { return this.fs.rename(from, to); }
-  remove(path: string): Promise<void> { return this.fs.remove(path); }
+  async stat(path: string): Promise<{ type: "file" | "folder" } | null> {
+    if (!(await this.fs.exists(path))) return null;
+    return { type: this.fs.snapshot().has(path) ? "file" : "folder" };
+  }
+  async remove(path: string): Promise<void> {
+    if ((await this.stat(path))?.type === "folder") {
+      throw new Error(`EPERM: operation not permitted, unlink '${path}'`);
+    }
+    await this.fs.remove(path);
+  }
+  async rmdir(path: string, recursive: boolean): Promise<void> {
+    if (!recursive && (await this.fs.list(path)).length > 0) {
+      throw new Error(`ENOTEMPTY: directory not empty, rmdir '${path}'`);
+    }
+    await this.fs.remove(path);
+  }
 }
 
 async function persistedRawAnnotationForPdf(fs: InMemoryVaultFileSystem, pdfHash: string, suffix: string): Promise<AnnotationMetadata> {

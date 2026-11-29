@@ -19,9 +19,11 @@ describe("provider client lifecycle", () => {
     const [messagesUrl, messagesRequest] = fetchImpl.mock.calls[0];
     expect(messagesUrl).toMatch(/\/anthropic\/v1\/messages$/);
     expect(messagesRequest?.headers).toMatchObject({ "x-api-key": apiKey, "anthropic-version": "2023-06-01" });
-    expect(JSON.parse(String(messagesRequest?.body))).toMatchObject({
-      model: request.model, max_tokens: 4096, system: expect.any(String), messages: [{ role: "user", content: expect.any(String) }]
+    const messagesBody = JSON.parse(String(messagesRequest?.body));
+    expect(messagesBody).toMatchObject({
+      model: request.model, max_tokens: 4096, system: expect.stringContaining("Reply in Chinese"), messages: [{ role: "user", content: expect.any(String) }]
     });
+    expect(JSON.parse(messagesBody.messages[0].content)).not.toHaveProperty("captureDescription");
 
     const openAiSettings = normalizeSettings({ ...settings, provider: { ...settings.provider, apiFormat: "openai" } });
     const chat = new ProviderClient({ config: createProviderConfig(openAiSettings), apiKey, fetchImpl });
@@ -32,20 +34,24 @@ describe("provider client lifecycle", () => {
       : "https://api.minimax.cn/v1/chat/completions");
     expect(chatRequest?.headers).toMatchObject({ authorization: `Bearer ${apiKey}` });
     const chatBody = JSON.parse(String(chatRequest?.body));
-    expect(chatBody).toMatchObject({ model: request.model, messages: [{ role: "system" }, { role: "user", content: expect.any(String) }] });
+    expect(chatBody).toMatchObject({ model: request.model, messages: [{ role: "system", content: expect.stringContaining("Reply in Chinese") }, { role: "user", content: expect.any(String) }] });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
     if (provider === "minimax-token-plan") {
       expect(chatBody.reasoning_split).toBe(true);
     }
   });
 
-  it.each(["anthropic", "openai"] as const)("sends PNGs and checks the image-only answer with %s", async (apiFormat) => {
+  it.each(["anthropic", "openai"] as const)("passes screenshot evidence as text to the explanation with %s", async (apiFormat) => {
     const settings = selectProvider(DEFAULT_SETTINGS, "deepseek");
     const config = createProviderConfig({ ...settings, provider: { ...settings.provider, apiFormat } });
     const answer = (content: string) => Response.json(apiFormat === "anthropic"
       ? { content: [{ type: "text", text: content }] }
       : { choices: [{ message: { content } }] });
+    const captureDescription = "HybridLink maps the last-layer state back into the input embedding space.";
+    const explanation = "HybridLink 让模型把本步的隐藏状态作为下一步输入，在潜空间里继续推理。";
     const fetchImpl = vi.fn<typeof fetch>()
-      .mockResolvedValueOnce(answer("region explanation"))
+      .mockResolvedValueOnce(answer(captureDescription))
+      .mockResolvedValueOnce(answer(explanation))
       .mockResolvedValueOnce(answer(" 583704\n"))
       .mockResolvedValueOnce(answer("583703"));
     const client = new ProviderClient({ config, apiKey: "mock-key", fetchImpl });
@@ -56,13 +62,25 @@ describe("provider client lifecycle", () => {
     const image = apiFormat === "anthropic"
       ? { type: "image", source: { type: "base64", media_type: "image/png", data: base64 } }
       : { type: "image_url", image_url: { url: `data:image/png;base64,${base64}` } };
-    const contents = (call: number) => JSON.parse(String(fetchImpl.mock.calls[call][1]?.body)).messages.at(-1).content;
+    const body = (call: number) => JSON.parse(String(fetchImpl.mock.calls[call][1]?.body));
+    const contents = (call: number) => body(call).messages.at(-1).content;
 
-    await expect(client.analyze(request, signal)).resolves.toMatchObject({ markdown: "region explanation" });
-    expect(contents(0)).toEqual([{ type: "text", text: expect.stringContaining("ann-current") }, image]);
+    await expect(client.analyze(request, signal)).resolves.toMatchObject({ markdown: explanation });
+    expect(contents(0)).toEqual([{ type: "text", text: expect.stringContaining("concise evidence") }, image]);
+    expect(JSON.parse(contents(1))).toEqual({
+      analysisRunId: request.analysisRunId,
+      currentAnnotation: request.payload.currentAnnotation,
+      samePdfAnnotations: request.payload.samePdfAnnotations,
+      profileNote: request.payload.profileNote,
+      captureDescription
+    });
+    const system = apiFormat === "anthropic" ? body(1).system : body(1).messages[0].content;
+    expect(system).toContain("Reply in Chinese");
+    expect(system).toContain("Use $...$ for inline LaTeX and place block LaTeX between $$ delimiters on their own lines.");
+    expect(system).toContain("Omit standalone image descriptions");
     await expect(client.verifyVision(base64, "583704", signal)).resolves.toBe(true);
-    expect(contents(1)).toEqual([{ type: "text", text: "Return only the digits visible in the image." }, image]);
-    expect(String(fetchImpl.mock.calls[1][1]?.body)).not.toContain("583704");
+    expect(contents(2)).toEqual([{ type: "text", text: "Return only the digits visible in the image." }, image]);
+    expect(String(fetchImpl.mock.calls[2][1]?.body)).not.toContain("583704");
     await expect(client.verifyVision(base64, "583704", signal)).resolves.toBe(false);
   });
 
@@ -195,10 +213,6 @@ function minimalRequest() {
       profileNote: {
         path: "Agent Profile.md",
         markdown: ""
-      },
-      contextManifest: {
-        selected: [{ annotationId: "ann-current", reason: "current", relevance: 1 }],
-        rejected: []
       }
     }
   };

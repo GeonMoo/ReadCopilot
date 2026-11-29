@@ -1,7 +1,7 @@
 import type { AnalysisRunId } from "../../domain/analysis-run";
-import type { ContextManifest } from "../../domain/context-manifest";
 import type { AnnotationMetadata } from "../../domain/annotation";
-import type { WeightedPreviousAnalysis } from "../gamma";
+
+export const SEARCH_LIMIT = 2;
 
 export interface AnalysisContextAnnotation {
   readonly annotationId: string;
@@ -9,6 +9,10 @@ export interface AnalysisContextAnnotation {
   readonly metadata: AnnotationMetadata;
   readonly relevance: number;
   readonly reason: string;
+  readonly historicalInterpretation?: {
+    readonly label: "历史解读";
+    readonly excerpt: string;
+  };
 }
 
 export interface AnalysisProviderProfileNote {
@@ -20,8 +24,6 @@ export interface AnalysisProviderPayload {
   readonly currentAnnotation: AnalysisContextAnnotation;
   readonly samePdfAnnotations: readonly AnalysisContextAnnotation[];
   readonly profileNote: AnalysisProviderProfileNote;
-  readonly previousAnalysis?: WeightedPreviousAnalysis;
-  readonly contextManifest: ContextManifest;
 }
 
 export interface AnalysisProviderRequest {
@@ -29,6 +31,8 @@ export interface AnalysisProviderRequest {
   readonly model: string;
   readonly payload: AnalysisProviderPayload;
   readonly capturePng?: ArrayBuffer;
+  readonly prepareContext?: (captureDescription: string) => Promise<void>;
+  readonly searchContext?: (query: string) => Promise<boolean>;
 }
 
 export interface AnalysisProviderResult {

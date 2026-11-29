@@ -7,14 +7,13 @@ import type { PdfCaptureSelection, PdfDocumentSource, PdfPageDescriptor, PdfSurf
 import { AnalysisQueue } from "../../src/queue/analysis-queue";
 import { DEFAULT_SETTINGS, selectProvider, type SecretStore } from "../../src/settings/plugin-settings";
 import { analysisArtifactDirectory, joinVaultPath } from "../../src/storage/vault-paths";
-import { contextInspectorCounts } from "../../src/views/context-inspector";
 import { annotationColor, matchingAnnotations } from "../../src/views/annotation-search";
 import { currentPdfNotesOrder } from "../../src/views/notes-view";
 import { PdfWorkbenchController, type PdfWorkbenchState } from "../../src/views/pdf-workbench-controller";
 import { InMemoryVaultFileSystem } from "../helpers/in-memory-vault";
 
 describe("end-to-end workflow hardening", () => {
-  it("captures text and region annotations through provider analysis into notes, margin, inspector, and navigation state", async () => {
+  it("captures text and region annotations through provider analysis into notes, margin, references, and navigation state", async () => {
     const fs = new InMemoryVaultFileSystem();
     const pdfHash = await createPdfHash("e2e fixture pdf");
     const surface = new MatrixSurface(pdfHash);
@@ -68,7 +67,6 @@ describe("end-to-end workflow hardening", () => {
       imagePng: capturePng
     }, { style: "highlight", color: "#B8860B" });
     await controller.navigateTo(text.annotationId);
-    const inspector = await controller.inspectContext(region.annotationId);
 
     expect(statuses).toEqual(expect.arrayContaining(["capturing", "queued", "analyzing", "complete"]));
     expect(provider.requests).toHaveLength(2);
@@ -78,14 +76,14 @@ describe("end-to-end workflow hardening", () => {
     expect(provider.requests[1].payload.currentAnnotation.metadata.source.type).toBe("region");
     expect(provider.requests[1].capturePng).toEqual(capturePng.buffer);
     expect(regionLoading).toEqual([true, false]);
-    expect(provider.requests[1].payload.samePdfAnnotations.map((item) => item.annotationId)).toEqual([text.annotationId]);
+    expect(provider.requests[1].payload.samePdfAnnotations).toEqual([]);
 
     const textAnalysisDir = analysisArtifactDirectory("PDF Notes", pdfHash, text.annotationId);
     const regionAnalysisDir = analysisArtifactDirectory("PDF Notes", pdfHash, region.annotationId);
     expect(await fs.readText(joinVaultPath(textAnalysisDir, "analysis.md"))).toContain(text.annotationId);
     expect(await fs.readText(joinVaultPath(regionAnalysisDir, "analysis.md"))).toContain(region.annotationId);
     expect(JSON.parse(await fs.readText(joinVaultPath(regionAnalysisDir, "context-manifest.json"))).selected
-      .map((item: { annotationId: string }) => item.annotationId)).toContain(text.annotationId);
+      .map((item: { annotationId: string }) => item.annotationId)).toEqual([region.annotationId]);
 
     const state = controller.getState();
     const regionNote = state.annotations.find((item) => item.annotationId === region.annotationId)!;
@@ -96,7 +94,9 @@ describe("end-to-end workflow hardening", () => {
     expect(currentPdfNotesOrder(state.annotations)).toEqual([text.annotationId, region.annotationId]);
     expect(state.annotations.filter((item) => item.analysisMarkdown).map((item) => item.annotationId)).toEqual([text.annotationId, region.annotationId]);
     expect(surface.navigations).toEqual([{ page: 1, rectCount: 1 }]);
-    expect(contextInspectorCounts(inspector)).toMatchObject({ selected: 3, rejected: 0 });
+    const references = await controller.analysisReferences(region.annotationId, regionAnalysisDir);
+    expect(await fs.readText(references)).toContain(region.annotationId);
+    expect(await fs.readText(references)).not.toContain(text.annotationId);
     expect((await new AnalysisQueue(fs, "PDF Notes").list()).map((record) => record.status)).toEqual(["COMPLETED", "COMPLETED"]);
   });
 });

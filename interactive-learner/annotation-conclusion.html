@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="追踪 Obsidian PDF 批注如何变成 Conclusion，查看提示词和上下文的修改入口。">
+  <title>PDF 批注如何生成 Conclusion</title>
+  <link rel="stylesheet" href="temp/architecture.css">
+</head>
+<body>
+  <a class="skip-link" href="#content">跳到主要内容</a>
+  <header class="hero">
+    <div class="wrap">
+      <h1>PDF 批注如何生成 Conclusion</h1>
+      <p class="lede">模型返回的整段 Markdown 保存为 <code>analysis/analysis.md</code>。工作台读取这份文件，展开 Conclusion 时渲染全文。你可以在 Notebook 改一条指令、缩小上下文范围，再对比实际会发送哪些数据。</p>
+      <p><a href="annotation-conclusion.ipynb">打开可运行的 Notebook</a></p>
+    </div>
+  </header>
+  <nav aria-label="教程目录">
+    <div class="wrap">
+      <a href="#mainline">生成流程</a>
+      <a href="#changes">修改入口</a>
+      <a href="#context">上下文规则</a>
+      <a href="#retry">检查和重试</a>
+    </div>
+  </nav>
+  <main id="content" class="wrap">
+    <section id="mainline">
+      <h2>1. 从选中文字到右栏</h2>
+      <p class="section-note">这条交互线按用户操作发生的顺序追踪数据和结果。</p>
+      <div class="flow card" aria-label="Conclusion 生成流程">
+        <article class="step">
+          <h3>保存批注</h3>
+          <p>选中文字或框选区域。工作台保存 <code>annotation.md</code>、<code>metadata.json</code>、<code>capture.png</code>，更新位置索引，再放入分析队列。</p>
+          <a class="source" href="temp/source/src/views/pdf-workbench-controller.ts.html#L101">capture</a>
+        </article>
+        <article class="step">
+          <h3>挑选上下文</h3>
+          <p>分析器按队列记录读取当前批注、同 PDF 批注、Profile note 和已有分析，同时生成选择清单。</p>
+          <a class="source" href="temp/source/src/analysis/context-selector.ts.html#L30">ContextSelector.select</a>
+        </article>
+        <article class="step">
+          <h3>请求模型</h3>
+          <p>客户端组合 system 指令和 user JSON。区域截图仅在当前是区域批注且 <code>supportsVision</code> 为真时随请求发送。</p>
+          <a class="source" href="temp/source/src/analysis/agent-orchestrator.ts.html#L77">装配上下文与截图</a>
+          <a class="source" href="temp/source/src/analysis/provider/provider-client.ts.html#L22">ProviderClient.analyze</a>
+        </article>
+        <article class="step">
+          <h3>保存 Markdown</h3>
+          <p>客户端提取响应文本，写入器提交 <code>analysis.md</code> 和 <code>context-manifest.json</code>，队列完成该轮分析。</p>
+          <a class="source" href="temp/source/src/analysis/provider/provider-client.ts.html#L232">extractMarkdown</a>
+          <a class="source" href="temp/source/src/analysis/analysis-writer.ts.html#L29">writeCurrent</a>
+        </article>
+        <article class="step">
+          <h3>展开 Conclusion</h3>
+          <p>工作台读取 <code>analysis.md</code>。展开后由 Obsidian 渲染全文，渲染失败时显示原文。</p>
+          <a class="source" href="temp/source/src/views/pdf-workbench-controller.ts.html#L215">读取 analysis.md</a>
+          <a class="source" href="temp/source/src/views/pdf-workbench-view.ts.html#L563">renderConclusion</a>
+        </article>
+      </div>
+    </section>
+    <section id="changes">
+      <h2>2. 你想改什么？</h2>
+      <div class="module-grid">
+        <article class="card">
+          <h3>调语言、篇幅和阅读偏好</h3>
+          <p>在插件设置的 <strong>Profile note</strong> 填 Vault 内的 Markdown 路径，默认是 <code>Agent Profile.md</code>。例如写「用中文解释，先给一句结论，再列出支持它的批注页码」。每次挑选上下文时读取笔记全文，放进 <code>profileNote.markdown</code>。</p>
+          <a class="source" href="temp/source/src/settings/settings-tab.ts.html#L27">Profile note 设置</a>
+        </article>
+        <article class="card">
+          <h3>改所有请求的系统指令</h3>
+          <p>编辑 <code>ProviderClient.analyze</code> 里的 <code>system</code>，保留需要的区域图像说明。OpenAI 格式把它放进 <code>messages</code> 的 system 消息。Anthropic 格式使用顶层 <code>system</code>。</p>
+          <a class="source" href="temp/source/src/analysis/provider/provider-client.ts.html#L32">系统提示词</a>
+          <a class="source" href="temp/source/src/analysis/provider/provider-client.ts.html#L212">请求格式转换</a>
+        </article>
+        <article class="card">
+          <h3>改哪些数据会被发送</h3>
+          <p>要限制同 PDF 批注条数，在 <code>AgentOrchestrator</code> 的 <code>selector.select({…})</code> 传入 <code>maxSamePdfAnnotations: 3</code>。要改排序或候选范围，编辑 <code>ContextSelector.select</code>。要精简 JSON 字段，编辑 <code>ProviderClient.analyze</code> 的序列化。</p>
+          <a class="source" href="temp/source/src/analysis/agent-orchestrator.ts.html#L77">实际请求的 selector 调用</a>
+          <a class="source" href="temp/source/src/analysis/context-selector.ts.html#L40">过滤、排序和截断</a>
+        </article>
+      </div>
+    </section>
+    <section id="context">
+      <h2>3. 默认会发哪些上下文？</h2>
+      <div class="lanes">
+        <details class="lane card" open>
+          <summary><span class="lane-title"><strong>当前批注和同 PDF 批注</strong></span></summary>
+          <div class="lane-body">
+            <p>每条含原始 Markdown、元数据、相关度及选择原因，元数据中的 <code>textMark</code> 会被剔除。当前批注单列。同一 PDF 用 <code>pdfHash</code> 判断，包含已有的前后页批注。页距为 <var>d</var> 时分数为 <code>max(0.1, 1 / (d + 1))</code>，同页为 1。同分按批注 ID 排序。当前调用方未传上限，因此默认全收。</p>
+            <a class="source" href="temp/source/src/analysis/context-selector.ts.html#L84">读取批注正文和元数据</a>
+            <a class="source" href="temp/source/src/analysis/context-selector.ts.html#L117">页距评分</a>
+          </div>
+        </details>
+        <details class="lane card" open>
+          <summary><span class="lane-title"><strong>Profile note 和这条批注的旧分析</strong></span></summary>
+          <div class="lane-body">
+            <p>Profile note 文件不存在时，发送路径和空正文。已有 <code>analysis.md</code> 时，旧正文会附上带 gamma 的说明再发送。默认 gamma 为 0.30。设成 0 时旧正文依然随请求发送。要停止注入旧分析，可在选择器里跳过 <code>readPreviousAnalysis</code>，选择清单也会随之更新。</p>
+            <a class="source" href="temp/source/src/analysis/context-selector.ts.html#L100">读取 profile 与旧分析</a>
+            <a class="source" href="temp/source/src/analysis/gamma.ts.html#L9">weightPreviousAnalysis</a>
+          </div>
+        </details>
+      </div>
+    </section>
+    <section id="retry">
+      <h2>4. 怎么确认改动生效？</h2>
+      <p>Notebook 第 2 节改 <code>max_same_pdf</code> 或 <code>gamma</code> 看选择清单，第 3 节改 <code>system_prompt</code> 和 <code>profile_markdown</code> 看请求体。改插件源码后，运行 <code>npm run build</code>，安装新构建并重载插件，再新建一条批注。</p>
+      <p>点 PDF 内标注框打开 Context Inspector。它优先读取上次保存的 <code>context-manifest.json</code>，缺失时才重新计算。清单记录原因，HTTP user JSON 则发送所选内容。分析失败时队列恢复为 <code>QUEUED</code>，可在按钮出现时点 <strong>Retry analysis</strong>。已完成批注当前没有通用的重跑按钮。</p>
+      <a class="source" href="temp/source/src/views/pdf-workbench-controller.ts.html#L168">inspectContext</a>
+      <a class="source" href="temp/source/src/views/pdf-workbench-view.ts.html#L541">Retry analysis 显示条件</a>
+    </section>
+    <section id="evidence">
+      <details>
+        <summary>文件、验证范围与维护</summary>
+        <p>Notebook 读取 <a href="temp/golden.json">golden.json</a>，由 <a href="temp/export-golden.mjs">导出器</a>在内存 Vault 与模拟 fetch 上运行真实 TypeScript 生成。覆盖首次、重新分析以及直接限制同 PDF 条数。模型响应固定，区域识图分支只通过源码和项目测试核对。</p>
+        <p>仓库根目录用 <code>node interactive-learner/temp/export-golden.mjs</code> 更新对照。源码快照用 <a href="temp/render-code.mjs">高亮生成器</a>重新生成，参数依次为源码、对应的 <code>temp/source/</code> 输出、此地图与 Notebook。相关追问合并进本地图和 Notebook，独立主题另建一对文件。</p>
+      </details>
+    </section>
+  </main>
+</body>
+</html>

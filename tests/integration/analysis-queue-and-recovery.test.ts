@@ -286,8 +286,7 @@ describe("analysis queue and recovery", () => {
     const context = await selector.select({
       annotationId: committed.annotationId,
       pdfHash: committed.source.pdfHash,
-      profileNotePath: "profile.md",
-      gamma: 0.3
+      profileNotePath: "profile.md"
     });
     expect(context.payload.currentAnnotation.annotationId).toBe(committed.annotationId);
 
@@ -355,11 +354,10 @@ describe("analysis queue and recovery", () => {
     const context = await new ContextSelector(fs, "PDF Notes").select({
       annotationId: survivor.annotationId,
       pdfHash,
-      profileNotePath: "profile.md",
-      gamma: 0.3
+      profileNotePath: "profile.md"
     });
     expect(context.payload.currentAnnotation.annotationId).toBe(survivor.annotationId);
-    expect(context.payload.samePdfAnnotations.map((annotation) => annotation.annotationId)).toEqual([samePdfContext.annotationId]);
+    expect(context.payload.samePdfAnnotations).toEqual([]);
     expect(context.manifest.rejected.map((entry) => entry.annotationId)).not.toContain(ghostId);
   });
 
@@ -419,7 +417,9 @@ describe("analysis queue and recovery", () => {
     const writer = new AnalysisArtifactWriter(fs, "PDF Notes");
     await queue.enqueue(metadata, "2026-08-11T14:00:02.000Z");
     const firstAnalyzing = await queue.acquire(metadata.annotationId, "worker-1", "2026-08-11T14:00:03.000Z", "2026-08-11T14:05:03.000Z");
-    const firstRefs = await writer.writeCurrent({
+    const persistedQueuePath = queueRecordPath("PDF Notes", metadata.annotationId);
+    const interruptedQueueState = await fs.readText(persistedQueuePath);
+    const firstVersion = {
       annotationId: metadata.annotationId,
       analysisRunId: firstAnalyzing.analysisRunId!,
       analysisCreatedAt: "2026-08-11T14:00:04.000Z",
@@ -429,7 +429,13 @@ describe("analysis queue and recovery", () => {
         selected: [{ annotationId: metadata.annotationId, reason: "first", relevance: 1 }],
         rejected: []
       }
-    });
+    };
+    const firstRefs = await writer.writeCurrent(firstVersion);
+    const originalReferences = await fs.readText(firstRefs.references);
+    await fs.writeText(persistedQueuePath, interruptedQueueState);
+    await writer.writeCurrent({ ...firstVersion, markdown: "same run retried" });
+    expect(await fs.readText(firstRefs.markdown)).toBe("first analysis");
+    expect(await fs.exists(joinVaultPath(analysisArtifactDirectory("PDF Notes", metadata.source.pdfHash, metadata.annotationId), "history"))).toBe(false);
 
     await queue.enqueue(metadata, "2026-08-11T14:10:00.000Z");
     const secondAnalyzing = await queue.acquire(metadata.annotationId, "worker-2", "2026-08-11T14:10:01.000Z", "2026-08-11T14:15:01.000Z");
@@ -448,6 +454,7 @@ describe("analysis queue and recovery", () => {
 
     await writer.reconcileBundle(analysisArtifactDirectory("PDF Notes", metadata.source.pdfHash, metadata.annotationId));
     expect(await fs.readText(firstRefs.markdown)).toBe("first analysis");
+    expect(await fs.readText(firstRefs.references)).toBe(originalReferences);
     expect(JSON.parse(await fs.readText(firstRefs.contextManifest!)).selected[0].reason).toBe("first");
     expect([...fs.snapshot().keys()].some((path) => path.includes(".tmp/analysis.md"))).toBe(false);
   });

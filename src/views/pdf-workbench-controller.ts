@@ -1,10 +1,10 @@
-import { normalizeGamma } from "../domain/analysis";
 import type { AnnotationMetadata, AnnotationRecord, AnnotationSource, TextMark } from "../domain/annotation";
 import { createImageFingerprint, normalizeTextMark } from "../domain/annotation";
 import { AnalysisQueue } from "../queue/analysis-queue";
 import type { AnalysisRunOutcome } from "../analysis/agent-orchestrator";
-import { ContextSelector } from "../analysis/context-selector";
-import type { ContextManifest } from "../domain/context-manifest";
+import { reconcileAnalysisBundle } from "../analysis/analysis-writer";
+import { referencesMarkdown } from "../analysis/references-markdown";
+import { assertContextManifest, type ContextManifest } from "../domain/context-manifest";
 import type { AnalysisQueueRecord } from "../queue/queue-record";
 import { AnnotationStore } from "../storage/annotation-store";
 import { PositionIndex } from "../storage/position-index";
@@ -31,18 +31,11 @@ export interface WorkbenchAnnotationViewModel {
   readonly freshnessDepth: number;
 }
 
-export interface ContextInspectorViewModel {
-  readonly selected: ContextManifest["selected"];
-  readonly rejected: ContextManifest["rejected"];
-}
-
 export interface PdfWorkbenchState {
   readonly status: WorkbenchStatus;
   readonly pdfHash: string | null;
   readonly activeAnnotationId: string | null;
   readonly annotations: readonly WorkbenchAnnotationViewModel[];
-  readonly contextInspector: ContextInspectorViewModel;
-  readonly gamma: number;
   readonly error?: string;
 }
 
@@ -50,7 +43,7 @@ export interface PdfWorkbenchControllerOptions {
   readonly fs: VaultFileSystem;
   readonly settings: PdfContextualAnnotationSettings;
   readonly surface: PdfSurfaceAdapter;
-  readonly processQueued?: (gamma: number, annotationId?: string) => Promise<readonly AnalysisRunOutcome[]>;
+  readonly processQueued?: (annotationId?: string) => Promise<readonly AnalysisRunOutcome[]>;
   readonly now?: () => string;
   readonly onStateChange?: (state: PdfWorkbenchState) => void;
 }
@@ -59,7 +52,6 @@ export class PdfWorkbenchController {
   private readonly store: AnnotationStore;
   private readonly queue: AnalysisQueue;
   private readonly index: PositionIndex;
-  private readonly selector: ContextSelector;
   private readonly now: () => string;
   private state: PdfWorkbenchState;
 
@@ -67,15 +59,12 @@ export class PdfWorkbenchController {
     this.store = new AnnotationStore(options.fs, options.settings.annotationsRoot);
     this.queue = new AnalysisQueue(options.fs, options.settings.annotationsRoot);
     this.index = new PositionIndex(options.fs, options.settings.annotationsRoot);
-    this.selector = new ContextSelector(options.fs, options.settings.annotationsRoot);
     this.now = options.now ?? (() => new Date().toISOString());
     this.state = {
       status: "idle",
       pdfHash: null,
       activeAnnotationId: null,
-      annotations: [],
-      contextInspector: { selected: [], rejected: [] },
-      gamma: options.settings.defaultGamma
+      annotations: []
     };
   }
 
@@ -127,22 +116,39 @@ export class PdfWorkbenchController {
     onSaved?.();
     if (this.options.processQueued) {
       this.update({ status: "analyzing" });
-      await this.options.processQueued(this.state.gamma);
+      await this.options.processQueued();
       await this.refresh();
     }
     return record;
   }
 
-  async reanalyze(annotationId: string, gamma: number): Promise<void> {
-    const normalizedGamma = normalizeGamma(gamma);
+  async reanalyze(annotationId: string): Promise<void> {
     const metadata = await this.readMetadata(annotationId);
-    this.update({ activeAnnotationId: annotationId, gamma: normalizedGamma, pdfHash: metadata.source.pdfHash, status: "queued", error: undefined });
+    this.update({ activeAnnotationId: annotationId, pdfHash: metadata.source.pdfHash, status: "queued", error: undefined });
     await this.queue.enqueue(metadata, this.now());
     this.update({ status: "analyzing" });
     if (this.options.processQueued) {
-      await this.options.processQueued(normalizedGamma, annotationId);
+      await this.options.processQueued(annotationId);
     }
     await this.refresh(annotationId);
+  }
+
+  async saveConclusion(annotationId: string, originalMarkdown: string, markdown: string): Promise<void> {
+    if (!markdown.trim()) {
+      throw new Error("Conclusion cannot be empty.");
+    }
+    const { fs, settings } = this.options;
+    await this.queue.withAnnotationMutation(annotationId, async () => {
+      const metadata = await this.readMetadata(annotationId);
+      const path = joinVaultPath(analysisArtifactDirectory(settings.annotationsRoot, metadata.source.pdfHash, annotationId), "analysis.md");
+      await fs.processText(path, (current) => {
+        if (current !== originalMarkdown) {
+          throw new Error("Conclusion changed. Reopen the editor to edit the latest version.");
+        }
+        return markdown;
+      });
+    });
+    await this.refresh();
   }
 
   async navigateTo(annotationId: string): Promise<void> {
@@ -158,30 +164,42 @@ export class PdfWorkbenchController {
 
   async deleteAnnotation(annotationId: string): Promise<void> {
     await this.store.deleteAnnotation(annotationId);
-    const { activeAnnotationId, contextInspector } = this.state;
-    if (activeAnnotationId === annotationId || [...contextInspector.selected, ...contextInspector.rejected].some((entry) => entry.annotationId === annotationId)) {
-      this.update({ contextInspector: { selected: [], rejected: [] } });
-    }
     await this.refresh();
   }
 
-  async inspectContext(annotationId: string): Promise<ContextInspectorViewModel> {
-    const metadata = await this.readMetadata(annotationId);
-    const manifestPath = joinVaultPath(analysisArtifactDirectory(this.options.settings.annotationsRoot, metadata.source.pdfHash, annotationId), "context-manifest.json");
-    let manifest: ContextManifest;
-    if (await this.options.fs.exists(manifestPath)) {
-      manifest = JSON.parse(await this.options.fs.readText(manifestPath)) as ContextManifest;
-    } else {
-      manifest = (await this.selector.select({
-        annotationId,
-        pdfHash: metadata.source.pdfHash,
-        profileNotePath: this.options.settings.profileNotePath,
-        gamma: this.state.gamma
-      })).manifest;
-    }
-    const contextInspector = { selected: manifest.selected, rejected: manifest.rejected };
-    this.update({ activeAnnotationId: annotationId, contextInspector });
-    return contextInspector;
+  async analysisVersions(annotationId: string): Promise<readonly string[]> {
+    return this.queue.withAnnotationMutation(annotationId, async () => {
+      const { fs, settings } = this.options;
+      const metadata = await this.readMetadata(annotationId);
+      const current = analysisArtifactDirectory(settings.annotationsRoot, metadata.source.pdfHash, annotationId);
+      await reconcileAnalysisBundle(fs, current);
+      const history = joinVaultPath(current, "history");
+      const archived = fs.list && await fs.exists(history) ? [...await fs.list(history)] : [];
+      archived.sort((a, b) => b.localeCompare(a, "en", { numeric: true }));
+      const versions: string[] = [];
+      for (const directory of [current, ...archived]) {
+        if (await fs.exists(joinVaultPath(directory, "analysis.md"))) versions.push(directory);
+      }
+      return versions;
+    });
+  }
+
+  async analysisReferences(annotationId: string, directory: string): Promise<string> {
+    return this.queue.withAnnotationMutation(annotationId, async () => {
+      const { fs } = this.options;
+      const path = joinVaultPath(directory, "references.md");
+      if (await fs.exists(path)) return path;
+      if (!(await fs.exists(joinVaultPath(directory, "analysis.md")))) {
+        throw new Error("Conclusion version is unavailable.");
+      }
+      const manifestPath = joinVaultPath(directory, "context-manifest.json");
+      const manifest: ContextManifest = await fs.exists(manifestPath)
+        ? JSON.parse(await fs.readText(manifestPath)) as ContextManifest
+        : { selected: [], rejected: [] };
+      assertContextManifest(manifest);
+      await fs.writeText(path, referencesMarkdown(manifest));
+      return path;
+    });
   }
 
   async refresh(activeAnnotationId = this.state.activeAnnotationId ?? undefined): Promise<PdfWorkbenchState> {
@@ -261,5 +279,5 @@ export function applyStrictFreshnessDepth(annotations: readonly WorkbenchAnnotat
 function annotationMarkdown(source: AnnotationSource, createdAt: string): string {
   const heading = source.type === "text" ? "Text annotation" : "Region annotation";
   const body = source.type === "text" ? source.selectedText : source.imageFingerprint;
-  return `# ${heading}\n\n- PDF: ${source.pdfPath}\n- Page: ${source.page}\n- Created: ${createdAt}\n\n${body ?? ""}\n`;
+  return `# ${heading}\n\n- PDF: [[${source.pdfPath}]]\n- Page: ${source.page}\n- Created: ${createdAt}\n\n${body ?? ""}\n`;
 }

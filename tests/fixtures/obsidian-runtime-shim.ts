@@ -20,6 +20,10 @@ export class Plugin {
     return;
   }
 
+  registerHoverLinkSource(_id: string, _info: unknown): void {
+    return;
+  }
+
   addCommand<T>(command: T): T {
     return command;
   }

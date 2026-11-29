@@ -33,18 +33,6 @@ export class PdfContextualAnnotationSettingTab extends PluginSettingTab {
           await this.plugin.persistSettings();
         }));
 
-    new Setting(containerEl)
-      .setName("Default gamma")
-      .setDesc("Weight applied only to prior AI interpretation during re-analysis.")
-      .addSlider((slider) => slider
-        .setLimits(0, 1, 0.05)
-        .setValue(this.plugin.settings.defaultGamma)
-        .setDynamicTooltip()
-        .onChange(async (value) => {
-          this.plugin.settings = { ...this.plugin.settings, defaultGamma: value };
-          await this.plugin.persistSettings();
-        }));
-
     this.displayProviderSettings();
   }
 

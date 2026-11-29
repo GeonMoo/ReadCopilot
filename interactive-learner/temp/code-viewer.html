@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>{{SOURCE_LABEL}}</title>
+  <link rel="stylesheet" href="{{CSS_HREF}}">
+  <script defer src="{{JS_HREF}}"></script>
+</head>
+<body class="source">
+  <a class="skip" href="#content">跳到正文</a>
+  <header class="filebar">
+    <div><div class="filename">{{SOURCE_LABEL}}</div><small>{{LANGUAGE}} · {{LINE_COUNT}} 行 · 离线源码快照</small></div>
+    <div class="actions">
+      <a href="{{MAP_HREF}}">架构地图</a><a href="{{NOTEBOOK_HREF}}">教程</a><a href="{{RAW_HREF}}">原始文件</a>
+      <button type="button" data-copy="source-code">复制代码</button>
+      <button type="button" data-wrap="source-code" aria-pressed="false">自动换行</button>
+      <form class="jump"><label>跳到行 <input aria-label="行号" type="number" min="1" max="{{LINE_COUNT}}" value="1" required></label><button>前往</button></form>
+    </div>
+  </header>
+  <div id="status" class="status" role="status" aria-live="polite"></div>
+  <main id="content"><pre id="source-code" class="editor" tabindex="0"><code>{{CODE_ROWS_HTML}}</code></pre></main>
+  <details class="provenance"><summary>快照来源与更新</summary><p>源码变化后重新生成本页。SHA-256：<code>{{SHA256}}</code></p><p>由 highlight.js {{HIGHLIGHT_VERSION}} 在生成时完成高亮。</p></details>
+</body>
+</html>

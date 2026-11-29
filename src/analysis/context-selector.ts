@@ -1,133 +1,214 @@
 import type { AnnotationMetadata } from "../domain/annotation";
-import { assertContextManifest, type ContextDecision, type ContextManifest } from "../domain/context-manifest";
+import type { ContextDecision, ContextManifest } from "../domain/context-manifest";
 import { PositionIndex, type PositionIndexEntry } from "../storage/position-index";
+import { AnalysisQueue } from "../queue/analysis-queue";
 import { analysisArtifactDirectory, annotationDirectory, joinVaultPath } from "../storage/vault-paths";
 import type { VaultFileSystem } from "../storage/write-plan";
-import { weightPreviousAnalysis } from "./gamma";
 import { reconcileAnalysisBundle } from "./analysis-writer";
-import type { AnalysisProviderPayload, AnalysisContextAnnotation } from "./provider/analysis-provider";
+import { SEARCH_LIMIT, type AnalysisProviderPayload, type AnalysisContextAnnotation } from "./provider/analysis-provider";
+
+const INITIAL_LIMIT = 3;
+const SUPPLEMENT_LIMIT = 3;
+const commonTerms = new Set("about across after also among analysis approach based been before being between both can could each evidence first figure from further have instead into method model more most only other paper part process same should shows some such system than that their them then there these they this those through using used uses very were when where which while will with within would".split(" "));
+const segmenter = new Intl.Segmenter(undefined, { granularity: "word" });
 
 export interface ContextSelectionInput {
   readonly annotationId: string;
   readonly pdfHash: string;
   readonly profileNotePath: string;
-  readonly gamma: number;
-  readonly maxSamePdfAnnotations?: number;
 }
 
 export interface ContextSelection {
   readonly payload: AnalysisProviderPayload;
   readonly manifest: ContextManifest;
+  readonly prepareContext?: (captureDescription: string) => Promise<void>;
+  readonly searchContext?: (query: string) => Promise<boolean>;
 }
 
 export class ContextSelector {
   private readonly index: PositionIndex;
+  private readonly queue: AnalysisQueue;
 
   constructor(private readonly fs: VaultFileSystem, private readonly annotationsRoot: string) {
     this.index = new PositionIndex(fs, annotationsRoot);
+    this.queue = new AnalysisQueue(fs, annotationsRoot);
   }
 
   async select(input: ContextSelectionInput): Promise<ContextSelection> {
     const snapshot = await this.index.load();
     const currentEntry = this.index.findAnnotation(snapshot, input.annotationId);
-    if (!currentEntry) {
-      throw new Error(`annotation not found in position index: ${input.annotationId}`);
+    if (!currentEntry || currentEntry.pdfHash !== input.pdfHash) {
+      throw new Error("queue annotation does not match position index");
     }
-    if (currentEntry.pdfHash !== input.pdfHash) {
-      throw new Error("queue record pdf hash does not match annotation index");
+    const current = await this.readAnnotation(currentEntry);
+    const profileNote = {
+      path: input.profileNotePath,
+      markdown: await this.readIfPresent(input.profileNotePath) ?? ""
+    };
+    const rereading = await this.queue.withAnnotationMutation(input.annotationId, async () => {
+      const directory = analysisArtifactDirectory(this.annotationsRoot, input.pdfHash, input.annotationId);
+      await reconcileAnalysisBundle(this.fs, directory);
+      return this.fs.exists(joinVaultPath(directory, "analysis.md"));
+    });
+    const selected: ContextDecision[] = [decision(current, "当前原始标注", 1, "current")];
+    if (profileNote.markdown.trim()) {
+      selected.push({
+        annotationId: "profile:" + profileNote.path, reason: "用于调整讲解方式", relevance: 1,
+        stage: "profile", path: profileNote.path, excerpt: excerpt(profileNote.markdown)
+      });
+    }
+    const rejected = new Map<string, ContextDecision>();
+    const adopted = new Set<string>();
+    const samePdfAnnotations: AnalysisContextAnnotation[] = [];
+    const selection = {
+      payload: { currentAnnotation: current, samePdfAnnotations, profileNote },
+      get manifest(): ContextManifest { return { selected, rejected: [...rejected.values()] }; }
+    };
+    const describeCapture = (description: string) => {
+      if (description.trim()) selected[0] = { ...selected[0], excerpt: "框选图提取：" + excerpt(description) };
+    };
+    if (!rereading) {
+      return { ...selection, prepareContext: async (description) => describeCapture(description) };
     }
 
-    const current = await this.annotationContext(currentEntry, 1, "current annotation raw payload");
-    const samePdfEntries = this.index.findPdfAnnotations(snapshot, input.pdfHash)
-      .filter((entry) => entry.annotationId !== input.annotationId)
-      .map((entry) => ({
-        entry,
-        relevance: relevanceFor(currentEntry, entry),
-        reason: reasonFor(currentEntry, entry)
-      }))
-      .sort((a, b) => b.relevance - a.relevance || a.entry.annotationId.localeCompare(b.entry.annotationId));
-
-    const max = input.maxSamePdfAnnotations ?? samePdfEntries.length;
-    const selectedSamePdf = samePdfEntries.slice(0, max);
-    const overflowRejected = samePdfEntries.slice(max);
-    const selectedAnnotations = await Promise.all(selectedSamePdf.map((item) => this.annotationContext(item.entry, item.relevance, item.reason)));
-    const profileNote = await this.readProfileNote(input.profileNotePath);
-    const previousAnalysis = await this.readPreviousAnalysis(input.annotationId, input.pdfHash, input.gamma);
-
-    const selected: ContextDecision[] = [
-      { annotationId: current.annotationId, reason: current.reason, relevance: current.relevance },
-      ...selectedAnnotations.map((item) => ({ annotationId: item.annotationId, reason: item.reason, relevance: item.relevance })),
-      { annotationId: `profile:${input.profileNotePath}`, reason: profileNote.markdown ? "explicit profile note included" : "explicit profile note path inspected but note is missing", relevance: profileNote.markdown ? 1 : 0 },
-      ...(previousAnalysis ? [{ annotationId: `previous-analysis:${input.annotationId}`, reason: `previous analysis included with gamma ${previousAnalysis.gamma.toFixed(2)}`, relevance: previousAnalysis.gamma }] : [])
-    ];
-    const rejected: ContextDecision[] = [
-      ...overflowRejected.map((item) => ({ annotationId: item.entry.annotationId, reason: "same-PDF annotation outside context budget", relevance: item.relevance })),
-      ...Object.values(snapshot.byAnnotationId)
-        .filter((entry) => entry.pdfHash !== input.pdfHash)
-        .map((entry) => ({ annotationId: entry.annotationId, reason: "rejected because annotation belongs to a different PDF", relevance: 0 }))
-    ];
-    const manifest = { selected, rejected };
-    assertContextManifest(manifest);
-
-    return {
-      manifest,
-      payload: {
-        currentAnnotation: current,
-        samePdfAnnotations: selectedAnnotations,
-        profileNote,
-        previousAnalysis,
-        contextManifest: manifest
+    const candidates: AnalysisContextAnnotation[] = [];
+    for (const entry of this.index.findPdfAnnotations(snapshot, input.pdfHash)) {
+      if (entry.annotationId === input.annotationId) continue;
+      const candidate = await this.queue.withAnnotationMutation(entry.annotationId, async () =>
+        await this.fs.exists(joinVaultPath(annotationDirectory(this.annotationsRoot, entry.pdfHash, entry.annotationId), "metadata.json"))
+          ? this.readAnnotation(entry)
+          : undefined
+      );
+      if (candidate) candidates.push(candidate);
+    }
+    const admit = (candidate: AnalysisContextAnnotation, item: ContextDecision, history?: string) => {
+      rejected.delete(item.annotationId);
+      adopted.add(item.annotationId);
+      selected.push(item);
+      samePdfAnnotations.push({
+        ...candidate, relevance: item.relevance, reason: item.reason,
+        historicalInterpretation: history ? { label: "历史解读", excerpt: history } : undefined
+      });
+    };
+    const rank = (query: string, entries: readonly AnalysisContextAnnotation[], histories?: ReadonlyMap<string, string>) => {
+      const queryTerms = terms(query);
+      return entries.map((candidate) => {
+        const rawMatch = match(queryTerms, candidate.metadata.source.selectedText ?? "", Boolean(histories));
+        const history = histories?.get(candidate.annotationId);
+        const historyMatch = history ? match(queryTerms, history, true) : undefined;
+        const useHistory = Boolean(historyMatch?.score && historyMatch.score > rawMatch.score);
+        return {
+          candidate,
+          match: useHistory ? historyMatch! : rawMatch,
+          history: useHistory ? excerpt(history!, historyMatch!.terms[0]) : undefined
+        };
+      }).sort((a, b) =>
+        b.match.score - a.match.score
+        || Math.abs(a.candidate.metadata.source.page - currentEntry.page) - Math.abs(b.candidate.metadata.source.page - currentEntry.page)
+        || a.candidate.annotationId.localeCompare(b.candidate.annotationId)
+      );
+    };
+    let prepared = false;
+    const prepareContext = async (captureDescription: string) => {
+      if (prepared) return;
+      prepared = true;
+      describeCapture(captureDescription);
+      for (const { candidate, match: hit } of rank([current.metadata.source.selectedText, captureDescription].join(" "), candidates)) {
+        if (hit.score && samePdfAnnotations.length < INITIAL_LIMIT) {
+          admit(candidate, decision(candidate, "原始标注命中 " + hit.terms.join("、"), hit.score, "initial", hit.terms[0]));
+        } else {
+          rejected.set(candidate.annotationId, decision(candidate,
+            hit.score ? "起始证据已达 3 条" : "与当前标注没有足够的文本匹配",
+            hit.score, "initial", hit.terms[0]));
+        }
       }
     };
+
+    let searches = 0;
+    let added = 0;
+    let histories: Map<string, string> | undefined;
+    const searchContext = async (query: string) => {
+      if (searches >= SEARCH_LIMIT || added >= SUPPLEMENT_LIMIT) return false;
+      searches += 1;
+      const boundedQuery = query.trim().slice(0, 240);
+      if (!terms(boundedQuery).length) return searches < SEARCH_LIMIT;
+      await prepareContext("");
+      if (!histories) {
+        histories = new Map();
+        for (const candidate of candidates) {
+          if (adopted.has(candidate.annotationId)) continue;
+          const path = joinVaultPath(analysisArtifactDirectory(this.annotationsRoot, input.pdfHash, candidate.annotationId), "analysis.md");
+          const markdown = await this.queue.withAnnotationMutation(candidate.annotationId, () => this.readIfPresent(path));
+          if (markdown) histories.set(candidate.annotationId, markdown.split(/\n## Source annotations\s*\r?\n/, 1)[0]);
+        }
+      }
+      for (const { candidate, match: hit, history } of rank(boundedQuery, candidates.filter((item) => !adopted.has(item.annotationId)), histories)) {
+        if (!hit.score) continue;
+        const reason = (history ? "由历史解读定位，命中 " : "原始标注补充命中 ") + hit.terms.join("、");
+        const item = { ...decision(candidate, reason, hit.score, "supplemental", history ? undefined : hit.terms[0]), historicalExcerpt: history };
+        if (added >= SUPPLEMENT_LIMIT) {
+          rejected.set(candidate.annotationId, { ...item, reason: reason + "，补充证据已达 3 条" });
+          continue;
+        }
+        admit(candidate, item, history);
+        added += 1;
+      }
+      return searches < SEARCH_LIMIT && added < SUPPLEMENT_LIMIT;
+    };
+    return { ...selection, get manifest() { return selection.manifest; }, prepareContext, searchContext };
   }
 
-  private async annotationContext(entry: PositionIndexEntry, relevance: number, reason: string): Promise<AnalysisContextAnnotation> {
+  private async readAnnotation(entry: PositionIndexEntry): Promise<AnalysisContextAnnotation> {
     const directory = annotationDirectory(this.annotationsRoot, entry.pdfHash, entry.annotationId);
     const { textMark, ...metadata } = JSON.parse(await this.fs.readText(joinVaultPath(directory, "metadata.json"))) as AnnotationMetadata;
-    if (metadata.source.pdfHash !== entry.pdfHash) {
-      throw new Error("annotation metadata pdf hash does not match position index");
+    if (metadata.source.pdfHash !== entry.pdfHash || metadata.annotationId !== entry.annotationId) {
+      throw new Error("annotation metadata does not match position index");
     }
     return {
-      annotationId: entry.annotationId,
-      rawMarkdown: await this.fs.readText(joinVaultPath(directory, "annotation.md")),
-      metadata,
-      relevance,
-      reason
+      annotationId: entry.annotationId, metadata, relevance: 1, reason: "Original annotation",
+      rawMarkdown: await this.fs.readText(joinVaultPath(directory, "annotation.md"))
     };
   }
 
-  private async readProfileNote(path: string): Promise<{ readonly path: string; readonly markdown: string }> {
-    if (!(await this.fs.exists(path))) {
-      return { path, markdown: "" };
-    }
-    return { path, markdown: await this.fs.readText(path) };
-  }
-
-  private async readPreviousAnalysis(annotationId: string, pdfHash: string, gamma: number) {
-    const directory = analysisArtifactDirectory(this.annotationsRoot, pdfHash, annotationId);
-    await reconcileAnalysisBundle(this.fs, directory);
-    const path = joinVaultPath(directory, "analysis.md");
-    if (!(await this.fs.exists(path))) {
-      return undefined;
-    }
-    return weightPreviousAnalysis(annotationId, await this.fs.readText(path), gamma);
+  private async readIfPresent(path: string): Promise<string | undefined> {
+    if (await this.fs.exists(path)) return this.fs.readText(path);
   }
 }
 
-function relevanceFor(current: PositionIndexEntry, candidate: PositionIndexEntry): number {
-  if (current.page === candidate.page) {
-    return 1;
-  }
-  const pageDistance = Math.abs(current.page - candidate.page);
-  return Math.max(0.1, 1 / (pageDistance + 1));
+function decision(candidate: AnalysisContextAnnotation, reason: string, relevance: number, stage: ContextDecision["stage"], term?: string): ContextDecision {
+  const { source, artifact } = candidate.metadata;
+  return {
+    annotationId: candidate.annotationId, reason, relevance, stage, page: source.page,
+    path: source.type === "region" ? artifact.capture : artifact.rawMarkdown,
+    excerpt: source.selectedText ? excerpt(source.selectedText, term) : "框选区域，见来源图像"
+  };
 }
 
-function reasonFor(current: PositionIndexEntry, candidate: PositionIndexEntry): string {
-  if (candidate.page === current.page) {
-    return "same PDF and same page";
-  }
-  if (candidate.page > current.page) {
-    return "same PDF later annotation available for re-analysis";
-  }
-  return "same PDF earlier annotation";
+function excerpt(text: string, term?: string): string {
+  const line = text.replace(/\s+/g, " ").trim();
+  const offset = term ? line.toLowerCase().indexOf(term) : 0;
+  const start = Math.max(0, offset - 80);
+  return (start ? "…" : "") + line.slice(start, start + 360) + (line.length > start + 360 ? "…" : "");
+}
+
+function terms(text: string): readonly string[] {
+  return Array.from(segmenter.segment(text.normalize("NFKC")), ({ segment, isWordLike }) => {
+    const word = segment.toLowerCase();
+    return isWordLike && /\p{L}/u.test(word) && !commonTerms.has(word)
+      && (word.length >= 4 || /\p{Script=Han}{2}/u.test(word) || /^[A-Z0-9]{2,}$/.test(segment))
+      ? word : "";
+  }).filter(Boolean);
+}
+
+function match(query: readonly string[], text: string, supplemental: boolean): { score: number; terms: string[] } {
+  const textTerms = terms(text);
+  const words = new Set(textTerms);
+  const hits = [...new Set(query.filter((word) => words.has(word)))];
+  if (!hits.length) return { score: 0, terms: [] };
+  const pairs = new Set(textTerms.slice(1).map((word, index) => textTerms[index] + " " + word));
+  const phrase = query.some((word, index) => pairs.has(word + " " + query[index + 1]));
+  const longTerm = hits.some((word) => word.length >= 7);
+  // shortcut: lexical matching has no synonym expansion; add it only if observed misses justify another signal.
+  const score = phrase ? 1 : hits.length >= 3 ? 0.85 : hits.length === 2 ? 0.7 : longTerm ? 0.55 : supplemental ? 0.4 : 0;
+  return { score, terms: hits.slice(0, 5) };
 }

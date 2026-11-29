@@ -1,4 +1,4 @@
-import { Component, DropdownComponent, ItemView, MarkdownRenderer, Menu, Notice, SearchComponent, setIcon, TFile, type WorkspaceLeaf } from "obsidian";
+import { ButtonComponent, Component, DropdownComponent, ItemView, MarkdownRenderer, Menu, Modal, Notice, SearchComponent, setIcon, TFile, type HoverParent, type HoverPopover, type WorkspaceLeaf } from "obsidian";
 import { AgentOrchestrator } from "../analysis/agent-orchestrator";
 import type PdfContextualAnnotationPlugin from "../main";
 import { OwnedPdfSurfaceAdapter } from "../integration/pdf/owned-pdf-view";
@@ -7,6 +7,7 @@ import { PdfWorkbenchController, type PdfWorkbenchState } from "./pdf-workbench-
 import { denormalizeToViewportRect, distinctTextRects, type ViewportRect } from "../domain/coordinates";
 import { DEFAULT_TEXT_MARK, type TextMark } from "../domain/annotation";
 import { annotationColor, annotationSearchPattern, highlightSearchMatches, matchesConclusion, matchingAnnotations } from "./annotation-search";
+import { normalizeConclusionMath } from "./conclusion-markdown";
 import { measureTextRange, PdfWorkbenchInteractions, VisiblePageTracker } from "./pdf-workbench-interactions";
 import type { PdfPageDescriptor } from "../integration/pdf/pdf-surface-adapter";
 import type { WorkbenchAnnotationViewModel } from "./pdf-workbench-controller";
@@ -22,15 +23,18 @@ const MARK_COLORS = [
 ] as const;
 
 interface AnnotationConclusion {
+  readonly block: HTMLElement;
   readonly details: HTMLDetailsElement;
   readonly article: HTMLElement;
+  readonly actions: HTMLFieldSetElement;
   readonly component: Component;
   readonly markdown: string;
   query: RegExp | null;
   openBeforeSearch: boolean;
 }
 
-export class PdfWorkbenchView extends ItemView {
+export class PdfWorkbenchView extends ItemView implements HoverParent {
+  hoverPopover: HoverPopover | null = null;
   private controller: PdfWorkbenchController | null = null;
   private surface = new OwnedPdfSurfaceAdapter();
   private interactions: PdfWorkbenchInteractions | null = null;
@@ -46,9 +50,7 @@ export class PdfWorkbenchView extends ItemView {
   private searchQuery = "";
   private filterSelect!: HTMLSelectElement;
   private filterColors!: HTMLOptGroupElement;
-  private readonly inspector = document.createElement("aside");
   private readonly status = document.createElement("div");
-  private readonly gamma = document.createElement("input");
   private readonly reader = this.containerEl.ownerDocument.createElement("main");
   private readonly zoomLabel = this.containerEl.ownerDocument.createElement("output");
   private zoomPercent = 100;
@@ -80,15 +82,6 @@ export class PdfWorkbenchView extends ItemView {
     this.pdfSurface.dataset.testid = "pdf-agent-surface";
     this.notes.className = "pdf-agent-notes";
     this.notes.dataset.testid = "pdf-agent-notes";
-    this.inspector.className = "pdf-agent-context-inspector";
-    this.inspector.dataset.testid = "pdf-agent-context-inspector";
-    this.gamma.type = "range";
-    this.gamma.min = "0";
-    this.gamma.max = "1";
-    this.gamma.step = "0.05";
-    this.gamma.value = String(this.plugin.settings.defaultGamma);
-    this.gamma.dataset.testid = "pdf-agent-gamma";
-    this.gamma.setAttribute("aria-label", "Previous analysis gamma");
     this.textMark = this.plugin.settings.textMark;
     const readingPanel = this.root.createDiv("pdf-agent-reading-panel");
     const toolbar = readingPanel.createDiv({ cls: "pdf-agent-toolbar", attr: { role: "group", "aria-label": "PDF tools" } });
@@ -153,9 +146,7 @@ export class PdfWorkbenchView extends ItemView {
       types.createEl("option", { text: label, attr: { value } });
     }
     this.filterColors = this.filterSelect.createEl("optgroup", { attr: { label: "Color" } });
-    side.append(this.status, this.notes, this.inspector);
-    const gammaRow = side.createEl("label", { cls: "pdf-agent-gamma-row", text: "Previous analysis weight" });
-    gammaRow.append(this.gamma);
+    side.append(this.status, this.notes);
     this.containerEl.empty();
     this.containerEl.appendChild(this.root);
 
@@ -163,9 +154,9 @@ export class PdfWorkbenchView extends ItemView {
       fs: this.plugin.vaultFileSystem,
       settings: this.plugin.settings,
       surface: this.surface,
-      processQueued: (gamma, annotationId) => new AgentOrchestrator({
+      processQueued: (annotationId) => new AgentOrchestrator({
         fs: this.plugin.vaultFileSystem,
-        settings: { ...this.plugin.settings, defaultGamma: gamma },
+        settings: this.plugin.settings,
         secrets: this.plugin.secrets,
         ownerId: "pdf-workbench",
         onAnalysisChange: (record, running) => this.setAnalysisLoading(record, running)
@@ -371,15 +362,14 @@ export class PdfWorkbenchView extends ItemView {
     this.root.dataset.pdfAgentState = state.status;
     this.renderOverlays(state);
     this.renderAnnotationResults(state);
-    this.renderInspector(state);
   }
 
   private renderAnnotationResults(state: PdfWorkbenchState): void {
     const filter = this.filterSelect.value;
     this.updateFilterColors(state.annotations, filter);
-    const markdownById = new Map(state.annotations.map(({ annotationId, analysisMarkdown }) => [annotationId, analysisMarkdown]));
+    const conclusionIds = new Set(state.annotations.filter(({ analysisMarkdown }) => analysisMarkdown).map(({ annotationId }) => annotationId));
     for (const [id, note] of this.conclusions) {
-      if (markdownById.get(id) !== note.markdown) {
+      if (!conclusionIds.has(id)) {
         this.removeChild(note.component);
         this.conclusions.delete(id);
       }
@@ -470,10 +460,6 @@ export class PdfWorkbenchView extends ItemView {
         }
       }));
     }
-    menu.addSeparator();
-    menu.addItem((item) => item.setTitle("Inspect context").onClick(() => {
-      void this.controller?.inspectContext(annotation.annotationId).catch(notifyWorkbenchFailure);
-    }));
     if (event.detail) {
       menu.showAtMouseEvent(event);
     } else {
@@ -538,22 +524,15 @@ export class PdfWorkbenchView extends ItemView {
       status.createSpan({ text: "Generating conclusion" });
       const elapsed = status.createSpan({ cls: "pdf-agent-analysis-elapsed", attr: { "aria-hidden": "true" } });
       let retry: HTMLElement | undefined;
-      if (annotation.status === "QUEUED" && (annotation.type === "region" || annotation.analysisError)) {
+      if (annotation.status === "QUEUED" && (annotation.analysisError || (annotation.type === "region" && !annotation.analysisMarkdown))) {
         retry = row.createDiv("pdf-agent-analysis-retry");
         if (annotation.analysisError) {
           retry.createDiv({ text: `Analysis failed: ${annotation.analysisError}`, attr: { role: "status" } });
         }
-        const retryButton = retry.createEl("button", { text: "Retry analysis", attr: { type: "button" } });
-        retryButton.addEventListener("click", async () => {
-          retryButton.disabled = true;
-          try {
-            await this.controller?.reanalyze(annotation.annotationId, Number(this.gamma.value));
-          } catch (error) {
-            notifyWorkbenchFailure(error);
-          } finally {
-            retryButton.disabled = false;
-          }
-        });
+        if (!annotation.analysisMarkdown) {
+          const retryButton = retry.createEl("button", { text: "Retry analysis", attr: { type: "button" } });
+          retryButton.addEventListener("click", () => void this.retryAnalysis(retryButton, annotation.annotationId));
+        }
       }
       this.loadingIndicators.set(annotation.annotationId, { status, elapsed, retry });
     }
@@ -562,12 +541,41 @@ export class PdfWorkbenchView extends ItemView {
 
   private renderConclusion(row: HTMLElement, id: string, pdfHash: string, markdown: string, pattern: RegExp | null): void {
     let note = this.conclusions.get(id);
-    if (!note) {
-      const details = row.createEl("details", { cls: "pdf-agent-conclusion" });
+    const markdownChanged = note?.markdown !== markdown;
+    if (!note || markdownChanged) {
+      const previous = note;
+      if (previous) {
+        this.removeChild(previous.component);
+      }
+      const block = row.createDiv("pdf-agent-conclusion-block");
+      const details = block.createEl("details", { cls: "pdf-agent-conclusion" });
       details.createEl("summary", { text: "Conclusion" });
       const article = details.createEl("article", { cls: "pdf-agent-conclusion-content markdown-rendered" });
       article.dataset.testid = "pdf-agent-conclusion-content";
-      const conclusion = { details, article, component: this.addChild(new Component()), markdown, query: null, openBeforeSearch: false } satisfies AnnotationConclusion;
+      const actions = block.createEl("fieldset", { cls: "pdf-agent-conclusion-actions", attr: { "aria-label": "Conclusion actions" } });
+      actions.disabled = this.runningAnalyses.has(id);
+      const component = this.addChild(new Component());
+      for (const [label, icon] of [["Edit conclusion", "pencil"], ["Regenerate conclusion", "rotate-cw"]] as const) {
+        const button = actions.createEl("button", { cls: "clickable-icon", attr: { type: "button", "aria-label": label } });
+        setIcon(button, icon);
+        component.registerDomEvent(button, "click", () => {
+          if (icon === "pencil") {
+            this.editConclusion(id, markdown);
+          } else {
+            void this.retryAnalysis(button, id);
+          }
+        });
+      }
+      const directory = analysisArtifactDirectory(this.plugin.settings.annotationsRoot, pdfHash, id);
+      const versionLinks = block.createDiv("pdf-agent-version-links");
+      this.referenceLink(versionLinks, id, directory, component);
+      const history = versionLinks.createEl("button", { text: "版本历史", attr: { type: "button" } });
+      component.registerDomEvent(history, "click", () => void this.showVersionHistory(id, history).catch(notifyWorkbenchFailure));
+      const conclusion: AnnotationConclusion = {
+        block, details, article, actions, component, markdown,
+        query: previous?.query ?? null,
+        openBeforeSearch: previous?.openBeforeSearch ?? false
+      };
       this.conclusions.set(id, conclusion);
       note = conclusion;
       const renderMarkdown = () => {
@@ -575,8 +583,8 @@ export class PdfWorkbenchView extends ItemView {
           return;
         }
         details.removeEventListener("toggle", renderMarkdown);
-        const source = joinVaultPath(analysisArtifactDirectory(this.plugin.settings.annotationsRoot, pdfHash, id), "analysis.md");
-        void MarkdownRenderer.render(this.app, markdown, article, source, conclusion.component)
+        const source = joinVaultPath(directory, "analysis.md");
+        void MarkdownRenderer.render(this.app, normalizeConclusionMath(markdown), article, source, conclusion.component)
           .catch(() => {
             article.replaceChildren();
             article.createDiv({ cls: "pdf-agent-conclusion-fallback", text: markdown });
@@ -584,16 +592,97 @@ export class PdfWorkbenchView extends ItemView {
           .then(() => highlightSearchMatches(article, conclusion.query));
       };
       details.addEventListener("toggle", renderMarkdown);
+      details.open = previous?.details.open ?? false;
     } else {
-      row.append(note.details);
+      row.append(note.block);
     }
-    if (note.query?.source !== pattern?.source) {
+    if (note.query?.source !== pattern?.source || (markdownChanged && pattern)) {
       if (!note.query) {
         note.openBeforeSearch = note.details.open;
       }
       note.query = pattern;
       note.details.open = pattern ? note.openBeforeSearch || matchesConclusion(markdown, pattern) : note.openBeforeSearch;
       highlightSearchMatches(note.article, pattern);
+    }
+  }
+
+  private async showVersionHistory(id: string, trigger: HTMLButtonElement): Promise<void> {
+    const versions = await this.controller?.analysisVersions(id);
+    if (!versions?.length || !trigger.isConnected) return;
+    const modal = new Modal(this.app).setTitle("版本历史");
+    const component = this.addChild(new Component());
+    const list = modal.contentEl.createEl("ul");
+    versions.forEach((directory, index) => {
+      const item = list.createEl("li", { cls: "pdf-agent-version-links" });
+      const number = versions.length - index;
+      const name = (number === 1 ? "首次解释" : "重读解释 " + (number - 1)) + (index === 0 ? "（当前）" : "");
+      const path = joinVaultPath(directory, "analysis.md");
+      const link = item.createEl("a", { text: name, attr: { href: path } });
+      component.registerDomEvent(link, "click", (event) => {
+        event.preventDefault();
+        modal.close();
+        void this.app.workspace.openLinkText(path, "", true).catch(notifyWorkbenchFailure);
+      });
+      this.referenceLink(item, id, directory, component, () => modal.close());
+    });
+    modal.onClose = () => this.removeChild(component);
+    modal.open();
+  }
+
+  private referenceLink(container: HTMLElement, id: string, directory: string, component: Component, onOpen?: () => void): void {
+    const file = joinVaultPath(directory, "references.md");
+    const link = container.createEl("a", { text: "引用明细", attr: { href: file } });
+    component.registerDomEvent(link, "mouseover", (event) => {
+      void this.controller?.analysisReferences(id, directory).then((path) => {
+        if (!link.isConnected || !link.matches(":hover")) return;
+        this.app.workspace.trigger("hover-link", {
+          event, source: this.getViewType(), hoverParent: this, targetEl: link, linktext: path, sourcePath: ""
+        });
+      }).catch(notifyWorkbenchFailure);
+    });
+    component.registerDomEvent(link, "click", (event) => {
+      event.preventDefault();
+      void this.controller?.analysisReferences(id, directory).then(async (path) => {
+        onOpen?.();
+        await this.app.workspace.openLinkText(path, "", true);
+      }).catch(notifyWorkbenchFailure);
+    });
+  }
+
+  private editConclusion(id: string, markdown: string): void {
+    const controller = this.controller;
+    if (!controller) return;
+
+    const modal = new Modal(this.app).setTitle("Edit conclusion");
+    const input = modal.contentEl.createEl("textarea", {
+      cls: "pdf-agent-conclusion-editor",
+      attr: { rows: 12, "aria-label": "Conclusion Markdown" }
+    });
+    input.value = markdown;
+    const buttons = modal.contentEl.createDiv("modal-button-container");
+    new ButtonComponent(buttons).setButtonText("Cancel").onClick(() => modal.close());
+    const save = new ButtonComponent(buttons).setButtonText("Save").setCta().onClick(async () => {
+      save.setDisabled(true);
+      try {
+        await controller.saveConclusion(id, markdown, input.value);
+        modal.close();
+      } catch (error) {
+        notifyWorkbenchFailure(error);
+        save.setDisabled(false);
+      }
+    });
+    modal.open();
+    input.focus();
+  }
+
+  private async retryAnalysis(button: HTMLButtonElement, id: string): Promise<void> {
+    button.disabled = true;
+    try {
+      await this.controller?.reanalyze(id);
+    } catch (error) {
+      notifyWorkbenchFailure(error);
+    } finally {
+      button.disabled = false;
     }
   }
 
@@ -605,6 +694,10 @@ export class PdfWorkbenchView extends ItemView {
       this.runningAnalyses.set(record.annotationId, record);
     } else if (this.runningAnalyses.get(record.annotationId) === record) {
       this.runningAnalyses.delete(record.annotationId);
+    }
+    const note = this.conclusions.get(record.annotationId);
+    if (note) {
+      note.actions.disabled = this.runningAnalyses.has(record.annotationId);
     }
     this.updateAnalysisLoading();
   }
@@ -634,20 +727,6 @@ export class PdfWorkbenchView extends ItemView {
     }
   }
 
-  private renderInspector(state: PdfWorkbenchState): void {
-    this.inspector.replaceChildren();
-    for (const group of [["Selected", state.contextInspector.selected], ["Rejected", state.contextInspector.rejected]] as const) {
-      const title = document.createElement("h3");
-      title.textContent = group[0];
-      this.inspector.appendChild(title);
-      for (const item of group[1]) {
-        const row = document.createElement("p");
-        row.dataset.testid = group[0] === "Selected" ? "pdf-agent-context-selected" : "pdf-agent-context-rejected";
-        row.textContent = `${item.annotationId}: ${item.reason} (${item.relevance.toFixed(2)})`;
-        this.inspector.appendChild(row);
-      }
-    }
-  }
 }
 
 function positionOverlay(overlay: HTMLElement, rect: ViewportRect): void {

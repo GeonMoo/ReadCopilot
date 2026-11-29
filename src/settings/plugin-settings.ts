@@ -1,5 +1,4 @@
 import type { App, Plugin } from "obsidian";
-import { DEFAULT_GAMMA, normalizeGamma } from "../domain/analysis";
 import { normalizeProfileNotePath } from "../domain/profile";
 import { DEFAULT_TEXT_MARK, normalizeTextMark, type TextMark } from "../domain/annotation";
 
@@ -28,7 +27,6 @@ type ProviderConnection = Pick<ProviderSettings, "providerId" | "apiFormat" | "r
 export interface PdfContextualAnnotationSettings {
   readonly annotationsRoot: string;
   readonly profileNotePath: string;
-  readonly defaultGamma: number;
   readonly textMark: TextMark;
   readonly provider: ProviderSettings;
   readonly providerProfiles: Readonly<Partial<Record<ProviderChoice, ProviderConnection | null>>>;
@@ -37,7 +35,6 @@ export interface PdfContextualAnnotationSettings {
 export const DEFAULT_SETTINGS: PdfContextualAnnotationSettings = {
   annotationsRoot: "PDF Notes",
   profileNotePath: "Agent Profile.md",
-  defaultGamma: DEFAULT_GAMMA,
   textMark: DEFAULT_TEXT_MARK,
   providerProfiles: {},
   provider: {
@@ -141,7 +138,8 @@ export function normalizeProvider(provider: ProviderSettings): ProviderSettings 
 }
 
 export async function loadSettings(plugin: Plugin): Promise<PdfContextualAnnotationSettings> {
-  const loaded = await plugin.loadData();
+  const { defaultGamma: obsoleteGamma, ...loaded } = await plugin.loadData() ?? {};
+  void obsoleteGamma;
   return normalizeSettings({ ...DEFAULT_SETTINGS, ...loaded, provider: { ...DEFAULT_SETTINGS.provider, ...loaded?.provider } });
 }
 
@@ -161,7 +159,6 @@ export function normalizeSettings(settings: PdfContextualAnnotationSettings): Pd
     ...settings,
     annotationsRoot,
     profileNotePath: normalizeProfileNotePath(settings.profileNotePath),
-    defaultGamma: normalizeGamma(settings.defaultGamma),
     textMark: normalizeTextMark(settings.textMark),
     provider: normalizeProvider(settings.provider)
   };

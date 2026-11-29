@@ -5,7 +5,7 @@ import type { VaultFileSystem } from "../storage/write-plan";
 import { annotationDirectory, joinVaultPath } from "../storage/vault-paths";
 import { AnalysisArtifactWriter } from "./analysis-writer";
 import { ContextSelector, type ContextSelection } from "./context-selector";
-import type { AnalysisProvider } from "./provider/analysis-provider";
+import { SEARCH_LIMIT, type AnalysisProvider } from "./provider/analysis-provider";
 import { createProviderConfig, supportsVision } from "./provider/provider-config";
 import { ProviderClient } from "./provider/provider-client";
 import { redactString } from "./provider/redaction";
@@ -29,6 +29,7 @@ export interface AnalysisRunOutcome {
     readonly markdown: string;
     readonly image: string;
     readonly contextManifest?: string;
+    readonly references?: string;
   };
   readonly error?: string;
 }
@@ -44,7 +45,9 @@ export class AgentOrchestrator {
     this.queue = new AnalysisQueue(options.fs, options.settings.annotationsRoot);
     this.selector = new ContextSelector(options.fs, options.settings.annotationsRoot);
     this.writer = new AnalysisArtifactWriter(options.fs, options.settings.annotationsRoot);
-    this.leaseMs = options.leaseMs ?? options.settings.provider.timeoutMs + 60000;
+    const { timeoutMs, maxRetries, backoffMs } = options.settings.provider;
+    const requestBudget = timeoutMs * (1 + maxRetries) + backoffMs * maxRetries * (maxRetries + 1) / 2;
+    this.leaseMs = options.leaseMs ?? (SEARCH_LIMIT + 2) * requestBudget + 60000;
     this.now = options.now ?? (() => new Date().toISOString());
   }
 
@@ -77,8 +80,7 @@ export class AgentOrchestrator {
       selection = await this.selector.select({
         annotationId: acquired.annotationId,
         pdfHash: acquired.pdfHash,
-        profileNotePath: this.options.settings.profileNotePath,
-        gamma: this.options.settings.defaultGamma
+        profileNotePath: this.options.settings.profileNotePath
       });
       const { settings, fs } = this.options;
       let capturePng: ArrayBuffer | undefined;
@@ -89,18 +91,24 @@ export class AgentOrchestrator {
           throw new Error("The region capture is empty");
         }
       }
+      if (!capturePng) await selection.prepareContext?.("");
       const result = await provider.analyze({
         analysisRunId: acquired.analysisRunId!,
         model: settings.provider.model,
         payload: selection.payload,
-        capturePng
+        capturePng,
+        prepareContext: selection.prepareContext,
+        searchContext: selection.searchContext
       }, signal);
+      signal.throwIfAborted();
       const analysisCreatedAt = this.now();
+      const annotationLinks = [selection.payload.currentAnnotation, ...selection.payload.samePdfAnnotations]
+        .map(({ annotationId, metadata }) => `- [[${metadata.artifact.rawMarkdown}|p. ${metadata.source.page} · ${annotationId}]]`);
       const artifacts = await this.writer.writeCurrent({
         annotationId: acquired.annotationId,
         analysisRunId: acquired.analysisRunId!,
         analysisCreatedAt,
-        markdown: result.markdown,
+        markdown: `${result.markdown.trimEnd()}\n\n## Source annotations\n\n${annotationLinks.join("\n")}\n`,
         imagePng: result.imagePng,
         contextManifest: selection.manifest
       });
@@ -135,8 +143,7 @@ function sanitizeError(error: unknown, apiKey: string | null, selection: Context
     apiKey,
     selection?.payload.currentAnnotation.rawMarkdown,
     selection?.payload.profileNote.markdown,
-    selection?.payload.previousAnalysis?.weightedText,
-    ...(selection?.payload.samePdfAnnotations.map((annotation) => annotation.rawMarkdown) ?? [])
+    ...(selection?.payload.samePdfAnnotations.flatMap((annotation) => [annotation.rawMarkdown, annotation.historicalInterpretation?.excerpt]) ?? [])
   ]);
 }
 

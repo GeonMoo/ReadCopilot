@@ -3,16 +3,16 @@ import type { App, Plugin } from "obsidian";
 import { DEFAULT_SETTINGS, deleteProviderProfile, loadSettings, normalizeSettings, ObsidianSecretStore, rememberProvider, saveSettings, selectProvider } from "../../src/settings/plugin-settings";
 
 describe("plugin settings", () => {
-  it("defaults gamma to 0.3 and keeps secrets out of persisted settings", () => {
+  it("keeps secrets out of persisted settings", () => {
     const settings = normalizeSettings(DEFAULT_SETTINGS);
 
-    expect(settings.defaultGamma).toBe(0.3);
     expect(JSON.stringify(settings)).not.toContain("apiKey");
     expect(JSON.stringify(settings)).not.toContain("password");
   });
 
-  it("rejects invalid gamma", () => {
-    expect(() => normalizeSettings({ ...DEFAULT_SETTINGS, defaultGamma: 1.1 })).toThrow("gamma");
+  it("loads settings created with the old gamma control", async () => {
+    const plugin = { loadData: async () => ({ defaultGamma: 0.8 }) } as Plugin;
+    await expect(loadSettings(plugin)).resolves.not.toHaveProperty("defaultGamma");
   });
 
   it("chooses official endpoints and restores each provider's settings when switching", () => {
