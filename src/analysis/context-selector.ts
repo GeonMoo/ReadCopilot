@@ -5,6 +5,7 @@ import { AnalysisQueue } from "../queue/analysis-queue";
 import { analysisArtifactDirectory, annotationDirectory, joinVaultPath } from "../storage/vault-paths";
 import type { VaultFileSystem } from "../storage/write-plan";
 import { reconcileAnalysisBundle } from "./analysis-writer";
+import { splitConclusion } from "./conclusion-appendix";
 import { SEARCH_LIMIT, type AnalysisProviderPayload, type AnalysisContextAnnotation } from "./provider/analysis-provider";
 
 const INITIAL_LIMIT = 3;
@@ -15,7 +16,8 @@ const segmenter = new Intl.Segmenter(undefined, { granularity: "word" });
 export interface ContextSelectionInput {
   readonly annotationId: string;
   readonly pdfHash: string;
-  readonly profileNotePath: string;
+  readonly profileNotePath?: string;
+  readonly question?: string;
 }
 
 export interface ContextSelection {
@@ -41,14 +43,13 @@ export class ContextSelector {
       throw new Error("queue annotation does not match position index");
     }
     const current = await this.readAnnotation(currentEntry);
-    const profileNote = {
-      path: input.profileNotePath,
-      markdown: await this.readIfPresent(input.profileNotePath) ?? ""
-    };
-    const rereading = await this.queue.withAnnotationMutation(input.annotationId, async () => {
+    const path = input.profileNotePath ?? "";
+    const profileNote = { path, markdown: path ? await this.readIfPresent(path) ?? "" : "" };
+    const includeContext = input.question !== undefined || await this.queue.withAnnotationMutation(input.annotationId, async () => {
       const directory = analysisArtifactDirectory(this.annotationsRoot, input.pdfHash, input.annotationId);
       await reconcileAnalysisBundle(this.fs, directory);
-      return this.fs.exists(joinVaultPath(directory, "analysis.md"));
+      const markdown = await this.readIfPresent(joinVaultPath(directory, "analysis.md"));
+      return Boolean(markdown && splitConclusion(markdown).conclusion.trim());
     });
     const selected: ContextDecision[] = [decision(current, "当前原始标注", 1, "current")];
     if (profileNote.markdown.trim()) {
@@ -67,7 +68,7 @@ export class ContextSelector {
     const describeCapture = (description: string) => {
       if (description.trim()) selected[0] = { ...selected[0], excerpt: "框选图提取：" + excerpt(description) };
     };
-    if (!rereading) {
+    if (!includeContext) {
       return { ...selection, prepareContext: async (description) => describeCapture(description) };
     }
 
@@ -139,7 +140,7 @@ export class ContextSelector {
           if (adopted.has(candidate.annotationId)) continue;
           const path = joinVaultPath(analysisArtifactDirectory(this.annotationsRoot, input.pdfHash, candidate.annotationId), "analysis.md");
           const markdown = await this.queue.withAnnotationMutation(candidate.annotationId, () => this.readIfPresent(path));
-          if (markdown) histories.set(candidate.annotationId, markdown.split(/\n## Source annotations\s*\r?\n/, 1)[0]);
+          if (markdown) histories.set(candidate.annotationId, splitConclusion(markdown).conclusion.split(/\n## Source annotations\s*\r?\n/, 1)[0]);
         }
       }
       for (const { candidate, match: hit, history } of rank(boundedQuery, candidates.filter((item) => !adopted.has(item.annotationId)), histories)) {
@@ -155,6 +156,10 @@ export class ContextSelector {
       }
       return searches < SEARCH_LIMIT && added < SUPPLEMENT_LIMIT;
     };
+    if (input.question !== undefined) {
+      await prepareContext("");
+      await searchContext(input.question);
+    }
     return { ...selection, get manifest() { return selection.manifest; }, prepareContext, searchContext };
   }
 

@@ -411,7 +411,7 @@
   background: var(--background-modifier-hover);
 }
 
-.pdf-agent-conclusion-actions {
+.pdf-agent-conclusion-actions:not([hidden]) {
   position: absolute;
   inset-block-start: 1px;
   inset-inline-end: var(--size-4-1);
@@ -449,6 +449,39 @@
 .pdf-agent-conclusion-editor {
   width: 100%;
   resize: vertical;
+}
+
+.pdf-agent-annotation-modal :is(button, textarea):focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 2px;
+}
+
+.pdf-agent-chat-context,
+.pdf-agent-chat-status {
+  color: var(--text-muted);
+}
+
+.pdf-agent-chat-status:empty,
+.pdf-agent-chat-transcript:empty {
+  display: none;
+}
+
+.pdf-agent-chat-transcript {
+  max-height: 45vh;
+  overflow: auto;
+  margin-bottom: var(--size-4-3);
+}
+
+.pdf-agent-chat-turn {
+  overflow-wrap: anywhere;
+  margin-bottom: var(--size-4-3);
+  padding: var(--size-4-2);
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.pdf-agent-chat-question {
+  font-weight: var(--font-semibold);
+  white-space: pre-wrap;
 }
 
 .pdf-agent-conclusion-content {
@@ -494,7 +527,7 @@
   }
 }
 
-.pdf-agent-version-links {
+.pdf-agent-version-links:not([hidden]) {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -522,7 +555,8 @@
 
 @media (pointer: coarse) {
   .pdf-agent-workbench :is(button.pdf-agent-tool, .pdf-agent-custom-color, button.pdf-agent-note-link, .pdf-agent-search-row select, .pdf-agent-analysis-retry button),
-  .pdf-agent-version-links :is(a, button) {
+  .pdf-agent-version-links :is(a, button),
+  .pdf-agent-annotation-modal button {
     min-width: 44px;
     min-height: 44px;
   }

@@ -1,5 +1,7 @@
 import { ButtonComponent, Component, DropdownComponent, ItemView, MarkdownRenderer, Menu, Modal, Notice, SearchComponent, setIcon, TFile, type HoverParent, type HoverPopover, type WorkspaceLeaf } from "obsidian";
 import { AgentOrchestrator } from "../analysis/agent-orchestrator";
+import { askAboutAnnotation } from "../analysis/annotation-chat";
+import { splitConclusion } from "../analysis/conclusion-appendix";
 import type PdfContextualAnnotationPlugin from "../main";
 import { OwnedPdfSurfaceAdapter } from "../integration/pdf/owned-pdf-view";
 import { PDF_WORKBENCH_VIEW_TYPE } from "../integration/pdf/pdf-surface-adapter";
@@ -8,6 +10,7 @@ import { denormalizeToViewportRect, distinctTextRects, type ViewportRect } from 
 import { DEFAULT_TEXT_MARK, type TextMark } from "../domain/annotation";
 import { annotationColor, annotationSearchPattern, highlightSearchMatches, matchesConclusion, matchingAnnotations } from "./annotation-search";
 import { normalizeConclusionMath } from "./conclusion-markdown";
+import { createAnnotationChatModal, type ChatTurn } from "./annotation-chat-modal";
 import { measureTextRange, PdfWorkbenchInteractions, VisiblePageTracker } from "./pdf-workbench-interactions";
 import type { PdfPageDescriptor } from "../integration/pdf/pdf-surface-adapter";
 import type { WorkbenchAnnotationViewModel } from "./pdf-workbench-controller";
@@ -58,6 +61,8 @@ export class PdfWorkbenchView extends ItemView implements HoverParent {
   private readerResize: ResizeObserver | null = null;
   private textMark = DEFAULT_TEXT_MARK;
   private annotationMenu: Menu | null = null;
+  private annotationModal: Modal | null = null;
+  private readonly annotationChats = new Map<string, ChatTurn[]>();
 
   constructor(leaf: WorkspaceLeaf, private readonly plugin: PdfContextualAnnotationPlugin) {
     super(leaf);
@@ -232,6 +237,7 @@ export class PdfWorkbenchView extends ItemView implements HoverParent {
       throw new Error("PDF workbench is not open");
     }
     this.annotationMenu?.hide();
+    this.annotationModal?.close();
     this.visibility?.disconnect();
     const pages = await this.surface.mountVaultFile(this.pdfSurface, file.path, () => this.app.vault.readBinary(file));
     if (!this.controller) {
@@ -249,6 +255,8 @@ export class PdfWorkbenchView extends ItemView implements HoverParent {
 
   async onClose(): Promise<void> {
     this.annotationMenu?.hide();
+    this.annotationModal?.close();
+    this.annotationChats.clear();
     this.interactions?.unbind();
     this.visibility?.disconnect();
     this.readerResize?.disconnect();
@@ -428,7 +436,7 @@ export class PdfWorkbenchView extends ItemView implements HoverParent {
       overlay.dataset.testid = "pdf-agent-overlay";
       overlay.dataset.annotationId = annotationId;
       overlay.setAttribute("type", "button");
-      overlay.setAttribute("aria-label", "Change annotation color");
+      overlay.setAttribute("aria-label", "Annotation actions");
       overlay.setAttribute("aria-haspopup", "menu");
     } else {
       overlay.setAttribute("aria-hidden", "true");
@@ -448,6 +456,13 @@ export class PdfWorkbenchView extends ItemView implements HoverParent {
     const menu = Menu.forEvent(event).setUseNativeMenu(false);
     this.annotationMenu = menu;
     menu.onHide(() => { this.annotationMenu = null; });
+    menu.addItem((item) => item.setTitle("Add to conclusion").setIcon("square-pen").onClick(() => {
+      this.openAppendixEditor(annotation.annotationId);
+    }));
+    menu.addItem((item) => item.setTitle("Chat with this").setIcon("message-circle").onClick(() => {
+      this.openAnnotationChat(annotation);
+    }));
+    menu.addSeparator();
     const currentColor = annotationColor(annotation);
     menu.addItem((item) => item.setTitle("Change annotation color").setIsLabel(true));
     for (const [name, color] of MARK_COLORS) {
@@ -466,6 +481,62 @@ export class PdfWorkbenchView extends ItemView implements HoverParent {
       const bounds = overlay.getBoundingClientRect();
       menu.showAtPosition({ x: bounds.left, y: bounds.bottom }, overlay.ownerDocument);
     }
+  }
+
+  private openAppendixEditor(id: string): void {
+    const controller = this.controller;
+    if (!controller) return;
+    const modal = new Modal(this.app).setTitle("Add to conclusion");
+    modal.contentEl.addClass("pdf-agent-annotation-modal");
+    const input = modal.contentEl.createEl("textarea", {
+      cls: "pdf-agent-conclusion-editor",
+      attr: { rows: 6, "aria-label": "Appendix entry", placeholder: "Write an idea to keep in the appendix…" }
+    });
+    const buttons = modal.contentEl.createDiv("modal-button-container");
+    new ButtonComponent(buttons).setButtonText("Cancel").onClick(() => modal.close());
+    const add = new ButtonComponent(buttons).setButtonText("Add").setCta().onClick(() => {
+      add.setDisabled(true);
+      void controller.appendToConclusion(id, input.value).then(() => {
+        modal.close();
+        new Notice("Added to conclusion.");
+      }).catch((error: unknown) => {
+        notifyWorkbenchFailure(error);
+        add.setDisabled(false);
+        input.focus();
+      });
+    });
+    this.showAnnotationModal(modal);
+    input.focus();
+  }
+
+  private openAnnotationChat(annotation: WorkbenchAnnotationViewModel): void {
+    const controller = this.controller;
+    const pdfHash = controller?.getState().pdfHash;
+    if (!controller || !pdfHash) return;
+    const { annotationId, page, selectedText } = annotation;
+    const textLayer = this.surface.getPageDescriptor(page).textLayer;
+    const pageText = Array.from(textLayer.querySelectorAll("[data-testid='pdf-agent-text-run']"), (run) => run.textContent ?? "")
+      .join(" ").slice(0, 12000);
+    const turns = this.annotationChats.get(annotationId) ?? [];
+    this.annotationChats.set(annotationId, turns);
+    const directory = analysisArtifactDirectory(this.plugin.settings.annotationsRoot, pdfHash, annotationId);
+    const modal = createAnnotationChatModal(this.app, this, { page, selectedText, sourcePath: joinVaultPath(directory, "analysis.md") }, turns,
+      (question, signal) => askAboutAnnotation(this.plugin.vaultFileSystem, this.plugin.settings, this.plugin.secrets,
+        { annotationId, pdfHash, pageText, question, history: turns.map(({ question, answer }) => ({ question, answer })) }, signal),
+      (entry) => controller.appendToConclusion(annotationId, entry)
+    );
+    this.showAnnotationModal(modal);
+  }
+
+  private showAnnotationModal(modal: Modal): void {
+    this.annotationModal?.close();
+    this.annotationModal = modal;
+    const cleanup = modal.onClose.bind(modal);
+    modal.onClose = () => {
+      if (this.annotationModal === modal) this.annotationModal = null;
+      cleanup();
+    };
+    modal.open();
   }
 
   private overlayRects(annotation: WorkbenchAnnotationViewModel, page: PdfPageDescriptor): readonly ViewportRect[] {
@@ -510,13 +581,16 @@ export class PdfWorkbenchView extends ItemView implements HoverParent {
         try {
           await this.controller?.deleteAnnotation(annotation.annotationId);
           this.legacyAnchors.delete(annotation.annotationId);
+          this.annotationChats.delete(annotation.annotationId);
         } catch (error) {
           deleteButton.disabled = false;
           notifyWorkbenchFailure(error);
         }
       });
-      if (pdfHash && annotation.analysisMarkdown) {
-        this.renderConclusion(row, annotation.annotationId, pdfHash, annotation.analysisMarkdown, pattern);
+      const markdown = annotation.analysisMarkdown;
+      const hasConclusion = Boolean(markdown && splitConclusion(markdown).conclusion.trim());
+      if (pdfHash && markdown) {
+        this.renderConclusion(row, annotation.annotationId, pdfHash, markdown, pattern, hasConclusion);
       }
       const status = row.createDiv({ cls: "pdf-agent-analysis-loading", attr: { role: "status" } });
       status.hidden = true;
@@ -524,12 +598,12 @@ export class PdfWorkbenchView extends ItemView implements HoverParent {
       status.createSpan({ text: "Generating conclusion" });
       const elapsed = status.createSpan({ cls: "pdf-agent-analysis-elapsed", attr: { "aria-hidden": "true" } });
       let retry: HTMLElement | undefined;
-      if (annotation.status === "QUEUED" && (annotation.analysisError || (annotation.type === "region" && !annotation.analysisMarkdown))) {
+      if (annotation.status === "QUEUED" && (annotation.analysisError || (annotation.type === "region" && !hasConclusion))) {
         retry = row.createDiv("pdf-agent-analysis-retry");
         if (annotation.analysisError) {
           retry.createDiv({ text: `Analysis failed: ${annotation.analysisError}`, attr: { role: "status" } });
         }
-        if (!annotation.analysisMarkdown) {
+        if (!hasConclusion) {
           const retryButton = retry.createEl("button", { text: "Retry analysis", attr: { type: "button" } });
           retryButton.addEventListener("click", () => void this.retryAnalysis(retryButton, annotation.annotationId));
         }
@@ -539,7 +613,7 @@ export class PdfWorkbenchView extends ItemView implements HoverParent {
     this.updateAnalysisLoading();
   }
 
-  private renderConclusion(row: HTMLElement, id: string, pdfHash: string, markdown: string, pattern: RegExp | null): void {
+  private renderConclusion(row: HTMLElement, id: string, pdfHash: string, markdown: string, pattern: RegExp | null, hasConclusion: boolean): void {
     let note = this.conclusions.get(id);
     const markdownChanged = note?.markdown !== markdown;
     if (!note || markdownChanged) {
@@ -554,6 +628,7 @@ export class PdfWorkbenchView extends ItemView implements HoverParent {
       article.dataset.testid = "pdf-agent-conclusion-content";
       const actions = block.createEl("fieldset", { cls: "pdf-agent-conclusion-actions", attr: { "aria-label": "Conclusion actions" } });
       actions.disabled = this.runningAnalyses.has(id);
+      actions.hidden = !hasConclusion;
       const component = this.addChild(new Component());
       for (const [label, icon] of [["Edit conclusion", "pencil"], ["Regenerate conclusion", "rotate-cw"]] as const) {
         const button = actions.createEl("button", { cls: "clickable-icon", attr: { type: "button", "aria-label": label } });
@@ -568,6 +643,7 @@ export class PdfWorkbenchView extends ItemView implements HoverParent {
       }
       const directory = analysisArtifactDirectory(this.plugin.settings.annotationsRoot, pdfHash, id);
       const versionLinks = block.createDiv("pdf-agent-version-links");
+      versionLinks.hidden = !hasConclusion;
       this.referenceLink(versionLinks, id, directory, component);
       const history = versionLinks.createEl("button", { text: "版本历史", attr: { type: "button" } });
       component.registerDomEvent(history, "click", () => void this.showVersionHistory(id, history).catch(notifyWorkbenchFailure));

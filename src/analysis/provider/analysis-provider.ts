@@ -26,6 +26,19 @@ export interface AnalysisProviderPayload {
   readonly profileNote: AnalysisProviderProfileNote;
 }
 
+export interface AnnotationChatTurn {
+  readonly question: string;
+  readonly answer: string;
+}
+
+export interface AnnotationChatPayload extends Pick<AnalysisProviderPayload, "currentAnnotation" | "samePdfAnnotations"> {
+  readonly conclusion: string;
+  readonly pageText: string;
+  readonly captureEvidence?: string;
+  readonly question: string;
+  readonly history: readonly AnnotationChatTurn[];
+}
+
 export interface AnalysisProviderRequest {
   readonly analysisRunId: AnalysisRunId;
   readonly model: string;

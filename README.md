@@ -11,6 +11,8 @@
 - 仓库目前没有发布到 Community Plugins，也没有提供 release ZIP；从源码安装请按下面的手动安装步骤操作。
 - 设置页提供 MiniMax Token Plan、DeepSeek API 和自定义服务，可在 Anthropic Messages 与 OpenAI Chat Completions 间切换。
 - 工作台的 `Conclusion` 标题右侧提供编辑和重新生成图标，悬停时显示操作名称。
+- 左键点击 PDF 上的批注可选 **Add to conclusion**，把随手记下的想法追加到该条 Conclusion 末尾的 `appendix`。重新生成 Conclusion 时会保留这些内容。
+- 从同一个菜单选 **Chat with this** 可以连续追问。聊天会使用该页文字、当前批注与可用的框选图、最新 Conclusion、同一 PDF 的相关批注和对话上下文，回答格式跟随提问。Profile note 用于生成 Conclusion。每轮回答都可以连同问题一起保存到 `appendix`。
 
 ## 安装
 

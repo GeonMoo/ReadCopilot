@@ -3,6 +3,7 @@ import { createImageFingerprint, normalizeTextMark } from "../domain/annotation"
 import { AnalysisQueue } from "../queue/analysis-queue";
 import type { AnalysisRunOutcome } from "../analysis/agent-orchestrator";
 import { reconcileAnalysisBundle } from "../analysis/analysis-writer";
+import { appendConclusionEntry } from "../analysis/conclusion-appendix";
 import { referencesMarkdown } from "../analysis/references-markdown";
 import { assertContextManifest, type ContextManifest } from "../domain/context-manifest";
 import type { AnalysisQueueRecord } from "../queue/queue-record";
@@ -147,6 +148,24 @@ export class PdfWorkbenchController {
         }
         return markdown;
       });
+    });
+    await this.refresh();
+  }
+
+  async appendToConclusion(annotationId: string, entry: string): Promise<void> {
+    if (!entry.trim()) throw new Error("Appendix entry cannot be empty.");
+    const { fs, settings } = this.options;
+    await this.queue.withAnnotationMutation(annotationId, async () => {
+      const metadata = await this.readMetadata(annotationId);
+      const directory = analysisArtifactDirectory(settings.annotationsRoot, metadata.source.pdfHash, annotationId);
+      await reconcileAnalysisBundle(fs, directory);
+      const path = joinVaultPath(directory, "analysis.md");
+      if (await fs.exists(path)) {
+        await fs.processText(path, (current) => appendConclusionEntry(current, entry));
+      } else {
+        if (!(await fs.exists(directory))) await fs.mkdir(directory);
+        await fs.writeText(path, appendConclusionEntry("", entry));
+      }
     });
     await this.refresh();
   }

@@ -4,6 +4,7 @@ import { AnalysisQueue } from "../queue/analysis-queue";
 import { analysisArtifactDirectory, joinVaultPath } from "../storage/vault-paths";
 import type { VaultFileSystem } from "../storage/write-plan";
 import { referencesMarkdown } from "./references-markdown";
+import { splitConclusion } from "./conclusion-appendix";
 
 export interface AnalysisArtifactWriteInput {
   readonly annotationId: string;
@@ -58,8 +59,14 @@ export class AnalysisArtifactWriter {
     if (await this.fs.exists(stage)) {
       await this.fs.remove(stage);
     }
+    const currentMarkdown = joinVaultPath(directory, "analysis.md");
+    const appendix = await this.fs.exists(currentMarkdown)
+      ? splitConclusion(await this.fs.readText(currentMarkdown)).appendix
+      : undefined;
     await this.fs.mkdir(stage);
-    await this.fs.writeText(joinVaultPath(stage, "analysis.md"), input.markdown);
+    await this.fs.writeText(joinVaultPath(stage, "analysis.md"), appendix
+      ? input.markdown.trimEnd() + "\n\n" + appendix
+      : input.markdown);
     await this.fs.writeBinary(joinVaultPath(stage, "analysis.png"), input.imagePng);
     const manifest = { ...(input.contextManifest ?? { selected: [], rejected: [] }), analysisRunId: input.analysisRunId };
     await this.fs.writeText(joinVaultPath(stage, "context-manifest.json"), JSON.stringify(manifest, null, 2) + "\n");

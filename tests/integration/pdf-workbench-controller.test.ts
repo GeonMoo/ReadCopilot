@@ -1,8 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createPdfHash, DEFAULT_TEXT_MARK, type AnnotationMetadata } from "../../src/domain/annotation";
 import type { ViewportTransform } from "../../src/domain/coordinates";
 import type { AnalysisRunOutcome } from "../../src/analysis/agent-orchestrator";
 import { AnalysisArtifactWriter } from "../../src/analysis/analysis-writer";
+import { askAboutAnnotation } from "../../src/analysis/annotation-chat";
 import { AnalysisQueue } from "../../src/queue/analysis-queue";
 import { AnnotationStore } from "../../src/storage/annotation-store";
 import { PositionIndex } from "../../src/storage/position-index";
@@ -175,6 +176,83 @@ describe("PDF workbench controller", () => {
     const reopened = await new PdfWorkbenchController(options).setCurrentPdf(pdfHash);
     expect(reopened.annotations[0].analysisMarkdown).toBe(edited);
     expect(await queue.load(annotationId)).toEqual(originalRun);
+  });
+
+  it("appends to one appendix before, during, and after conclusion generation", async () => {
+    const fs = new InMemoryVaultFileSystem();
+    const pdfHash = await createPdfHash("appendix");
+    const options = { fs, settings: DEFAULT_SETTINGS, surface: new FakePdfSurface(pdfHash) };
+    const controller = new PdfWorkbenchController(options);
+    const annotation = await persistedRawAnnotation(fs, pdfHash, "current", 1, "2026-08-11T08:00:00.000Z");
+    const other = await persistedRawAnnotation(fs, pdfHash, "other", 2, "2026-08-11T08:10:00.000Z");
+    const { annotationId } = annotation;
+    const queue = new AnalysisQueue(fs, options.settings.annotationsRoot);
+    await controller.setCurrentPdf(pdfHash);
+    await expect(controller.appendToConclusion(annotationId, "  ")).rejects.toThrow("cannot be empty");
+    await Promise.all([
+      controller.appendToConclusion(annotationId, "Reader idea"),
+      controller.appendToConclusion(annotationId, "## A heading inside the idea\n\nA detail")
+    ]);
+    expect(controller.getState().annotations[0].analysisMarkdown).toMatch(/^## appendix\n\n> Reader idea/);
+
+    await queue.enqueue(annotation, "2026-08-11T09:00:00.000Z");
+    await completeQueued(fs, "Initial conclusion", "2026-08-11T09:31:00.000Z");
+    await queue.enqueue(annotation, "2026-08-11T10:00:00.000Z");
+    const turn = "**Question:** Why?\n\n**Answer**\n\nBecause of the result.";
+    await Promise.all([
+      controller.appendToConclusion(annotationId, turn),
+      completeQueued(fs, "Regenerated conclusion", "2026-08-11T10:01:00.000Z")
+    ]);
+    const reopened = await new PdfWorkbenchController(options).setCurrentPdf(pdfHash);
+    expect(reopened.annotations.find((item) => item.annotationId === annotationId)?.analysisMarkdown).toBe(
+      "Regenerated conclusion\n\n## appendix\n\n> Reader idea\n\n> ## A heading inside the idea\n>\n> A detail\n\n"
+      + "> **Question:** Why?\n>\n> **Answer**\n>\n> Because of the result.\n"
+    );
+    expect(reopened.annotations.find((item) => item.annotationId === other.annotationId)?.analysisMarkdown).toBeUndefined();
+    expect((await queue.load(annotationId))?.status).toBe("COMPLETED");
+  });
+
+  it("answers follow-ups with PDF and conversation context without reading or sending the profile note", async () => {
+    const fs = new InMemoryVaultFileSystem();
+    const pdfHash = await createPdfHash("chat PDF");
+    const settings = { ...DEFAULT_SETTINGS, provider: { ...DEFAULT_SETTINGS.provider, endpoint: "https://provider.invalid/chat" } };
+    const controller = new PdfWorkbenchController({ fs, settings, surface: new FakePdfSurface(pdfHash) });
+    const annotation = await persistedRawAnnotation(fs, pdfHash, "original passage", 1, "2026-08-11T08:00:00.000Z");
+    const related = await persistedRawAnnotation(fs, pdfHash, "spectrometer calibration", 2, "2026-08-11T08:01:00.000Z");
+    const { annotationId } = annotation;
+    const queue = new AnalysisQueue(fs, settings.annotationsRoot);
+    const secrets = { getProviderApiKey: async () => null, setProviderApiKey: async () => {}, deleteProviderApiKey: async () => {} };
+    await fs.writeText(settings.profileNotePath, "Explain the method.");
+    await queue.enqueue(annotation, "2026-08-11T09:00:00.000Z");
+    await completeQueued(fs, "Latest conclusion", "2026-08-11T09:31:00.000Z");
+    await controller.appendToConclusion(annotationId, "Reader's idea");
+    const readText = vi.spyOn(fs, "readText");
+    const request = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ markdown: "Follow-up answer" }));
+    try {
+      const history = [{ question: "What was measured?", answer: "Signal intensity." }];
+      const pageText = "The signal was sampled between trials.";
+      const question = "  How does spectrometer calibration affect it?  ";
+      const signal = new AbortController().signal;
+      await expect(askAboutAnnotation(fs, settings, secrets, { annotationId, pdfHash, pageText, question, history }, signal))
+        .resolves.toBe("Follow-up answer");
+      expect(request).toHaveBeenCalledTimes(1);
+      const body = JSON.parse(String(request.mock.calls[0][1]?.body));
+      const payload = JSON.parse(body.messages.at(-1).content);
+      expect(payload).not.toHaveProperty("profileNote");
+      expect(readText).not.toHaveBeenCalledWith(settings.profileNotePath);
+      expect(payload).toMatchObject({
+        currentAnnotation: { annotationId, rawMarkdown: expect.stringContaining("original passage") },
+        samePdfAnnotations: [expect.objectContaining({ annotationId: related.annotationId })],
+        conclusion: "Latest conclusion\n\n## appendix\n\n> Reader's idea\n",
+        pageText, history, question: question.trim()
+      });
+      expect((await queue.load(annotationId))?.status).toBe("COMPLETED");
+      expect((await new PdfWorkbenchController({ fs, settings, surface: new FakePdfSurface(pdfHash) }).setCurrentPdf(pdfHash)).annotations[0].analysisMarkdown)
+        .not.toContain("Follow-up answer");
+    } finally {
+      readText.mockRestore();
+      request.mockRestore();
+    }
   });
 
   it("persists color edits while preserving capture geometry, legacy anchors, and completed analysis", async () => {
