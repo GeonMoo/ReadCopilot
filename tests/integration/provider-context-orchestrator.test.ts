@@ -12,6 +12,39 @@ import type { AnnotationMetadata } from "../../src/domain/annotation";
 import { InMemoryVaultFileSystem } from "../helpers/in-memory-vault";
 
 describe("provider context orchestration", () => {
+  it("applies the evidence budget on reread, falling back to a smaller match below the target", async () => {
+    const fs = new InMemoryVaultFileSystem();
+    const hash = await createPdfHash("context budget pdf");
+    const add = (text: string, page: number) => persistedRawAnnotation(fs, hash, text, page, "2026-08-11T14:00:00.000Z");
+    const current = await add("Beam search routing", 1);
+    const large = await add("Beam search routing " + "extra ".repeat(1200), 2);
+    const weak = await add("Beam pruning", 3);
+    const unrelated = await add("Optimizer choice", 4);
+    const queue = new AnalysisQueue(fs, "PDF Notes");
+    const provider = new CapturingProvider("analysis");
+    const settings = {
+      ...DEFAULT_SETTINGS,
+      contextBudget: { minimumTokens: 300, maximumTokens: 1000 }
+    };
+    const orchestrator = new AgentOrchestrator({ fs, settings, secrets: new StaticSecretStore(null), ownerId: "test", provider });
+    const ids = () => provider.requests.at(-1)!.payload.samePdfAnnotations.map((annotation) => annotation.annotationId);
+
+    await queue.enqueue(current, "2026-08-11T15:00:00.000Z");
+    expect(await orchestrator.processQueued()).toMatchObject([{ status: "completed" }]);
+    expect(ids()).toEqual([]);
+
+    await queue.enqueue(current, "2026-08-11T16:00:00.000Z");
+    expect(await orchestrator.processQueued()).toMatchObject([{ status: "completed" }]);
+    const directory = analysisArtifactDirectory("PDF Notes", hash, current.annotationId);
+    const manifest = JSON.parse(await fs.readText(joinVaultPath(directory, "context-manifest.json")));
+    expect(manifest.rejected).toEqual(expect.arrayContaining([
+      expect.objectContaining({ annotationId: large.annotationId, reason: "超出相关标注上下文预算" }),
+      expect.objectContaining({ annotationId: unrelated.annotationId, relevance: 0 })
+    ]));
+    expect(ids()).toEqual([weak.annotationId]);
+    expect(manifest.selected.map((item: { annotationId: string }) => item.annotationId)).toEqual([current.annotationId, weak.annotationId]);
+  });
+
   it("sends only current evidence initially, ranks reread evidence by text, and bounds searches at the HTTP boundary", async () => {
     const fs = new InMemoryVaultFileSystem();
     const hash = await createPdfHash("same pdf bytes");

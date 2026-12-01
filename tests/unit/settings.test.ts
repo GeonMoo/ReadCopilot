@@ -1,8 +1,34 @@
 import { describe, expect, it } from "vitest";
 import type { App, Plugin } from "obsidian";
 import { DEFAULT_SETTINGS, deleteProviderProfile, loadSettings, normalizeSettings, ObsidianSecretStore, rememberProvider, saveSettings, selectProvider } from "../../src/settings/plugin-settings";
+import { workbenchHotkeyFromEvent } from "../../src/settings/workbench-hotkeys";
 
 describe("plugin settings", () => {
+  it("defaults old settings and validates persisted token limits", async () => {
+    let data: unknown = { provider: { providerId: "deepseek" } };
+    const plugin = {
+      loadData: async () => data,
+      saveData: async (settings: unknown) => { data = JSON.parse(JSON.stringify(settings)); }
+    } as Plugin;
+    const settings = await loadSettings(plugin);
+    expect(settings.openPdfFromFileExplorer).toBe(false);
+    expect(settings.contextBudget.minimumTokens).toBe(0);
+    expect(settings.contextBudget.maximumTokens).toBeUndefined();
+    expect(settings.provider.deepSeekMaxOutputTokens).toBeUndefined();
+    const configured = {
+      ...settings,
+      openPdfFromFileExplorer: true,
+      provider: { ...settings.provider, deepSeekMaxOutputTokens: 8192 },
+      contextBudget: { minimumTokens: 300, maximumTokens: 900 }
+    };
+    await saveSettings(plugin, configured);
+    expect(await loadSettings(plugin)).toMatchObject(configured);
+    expect(() => normalizeSettings({ ...configured, contextBudget: { minimumTokens: 901, maximumTokens: 900 } }))
+      .toThrow("maximum at least the minimum");
+    expect(() => normalizeSettings({ ...configured, provider: { ...configured.provider, deepSeekMaxOutputTokens: 393217 } }))
+      .toThrow("DeepSeek output limit");
+  });
+
   it("keeps secrets out of persisted settings", () => {
     const settings = normalizeSettings(DEFAULT_SETTINGS);
 
@@ -13,6 +39,34 @@ describe("plugin settings", () => {
   it("loads settings created with the old gamma control", async () => {
     const plugin = { loadData: async () => ({ defaultGamma: 0.8 }) } as Plugin;
     await expect(loadSettings(plugin)).resolves.not.toHaveProperty("defaultGamma");
+  });
+
+  it("fills missing hotkeys in old settings and keeps custom bindings after saving", async () => {
+    let data: unknown = { hotkeys: { underline: "Alt+U", sidebar: "Tab" } };
+    const plugin = {
+      loadData: async () => data,
+      saveData: async (settings: unknown) => { data = JSON.parse(JSON.stringify(settings)); }
+    } as Plugin;
+    const settings = await loadSettings(plugin);
+    expect(settings.hotkeys).toMatchObject({ region: "R", underline: "Alt+U", sidebar: "T", zoomIn: "Ctrl++" });
+
+    await saveSettings(plugin, { ...settings, hotkeys: { ...settings.hotkeys, sidebar: "Shift+T" } });
+    expect((await loadSettings(plugin)).hotkeys).toEqual({ ...DEFAULT_SETTINGS.hotkeys, underline: "Alt+U", sidebar: "Shift+T" });
+  });
+
+  it("matches both plus and equals for Ctrl++ and respects modifier and composition state", () => {
+    const pressed = (key: string, modifiers: KeyboardEventInit = {}) => workbenchHotkeyFromEvent({
+      key, altKey: false, ctrlKey: false, shiftKey: false, metaKey: false, isComposing: false,
+      ...modifiers, getModifierState: () => false
+    });
+
+    expect(pressed("u")).toBe("U");
+    expect(pressed("U", { shiftKey: true, altKey: true })).toBe("Alt+Shift+U");
+    expect(pressed("-", { ctrlKey: true })).toBe("Ctrl+-");
+    expect(pressed("=", { ctrlKey: true })).toBe("Ctrl++");
+    expect(pressed("+", { ctrlKey: true, shiftKey: true })).toBe("Ctrl++");
+    expect(pressed("u", { isComposing: true })).toBeUndefined();
+    expect(pressed("Tab")).toBeUndefined();
   });
 
   it("chooses official endpoints and restores each provider's settings when switching", () => {

@@ -1,4 +1,5 @@
 import type { NormalizedRect, ViewportRect, ViewportTransform } from "../../domain/coordinates";
+import type { DocumentTextAnchor } from "../../domain/annotation";
 
 export const PDF_WORKBENCH_VIEW_TYPE = "pdf-contextual-annotation-agent-workbench";
 
@@ -22,6 +23,7 @@ export interface PdfTextSelection {
   readonly page: number;
   readonly selectedText: string;
   readonly rects: readonly ViewportRect[];
+  readonly textAnchor?: DocumentTextAnchor;
 }
 
 export interface PdfRegionSelection {
@@ -40,14 +42,16 @@ export interface NormalizedPdfCapture {
   readonly type: "text" | "region";
   readonly rects: readonly NormalizedRect[];
   readonly selectedText?: string;
+  readonly textAnchor?: DocumentTextAnchor;
   readonly imagePng: Uint8Array;
   readonly imageFingerprintSeed?: Uint8Array;
 }
 
 export interface PdfSurfaceAdapter {
-  readonly kind: "owned" | "native";
+  readonly kind: "owned" | "native" | "document";
   readonly nativeEnabled: boolean;
   getCurrentSource?(): PdfDocumentSource | null;
+  setVisiblePages?(pages: ReadonlySet<number>): Promise<void>;
   mountVaultFile?(container: HTMLElement, path: string, readBinary: () => Promise<ArrayBuffer>): Promise<readonly PdfPageDescriptor[]>;
   mount(container: HTMLElement, source: PdfDocumentSource): Promise<readonly PdfPageDescriptor[]>;
   getPageTransform(page: number): ViewportTransform;

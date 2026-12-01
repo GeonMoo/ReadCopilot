@@ -11,6 +11,11 @@ export interface TextMark {
 
 export const DEFAULT_TEXT_MARK: TextMark = { style: "underline", color: "#b8860b" };
 
+export interface DocumentTextAnchor {
+  readonly start: number;
+  readonly quote: string;
+}
+
 export function normalizeTextMark(mark?: Partial<TextMark>): TextMark {
   return {
     style: mark?.style === "highlight" ? "highlight" : "underline",
@@ -26,6 +31,7 @@ export interface AnnotationSource {
   readonly page: number;
   readonly rects: readonly NormalizedRect[];
   readonly selectedText?: string;
+  readonly textAnchor?: DocumentTextAnchor;
   readonly textFingerprint?: string;
   readonly imageFingerprint?: string;
   readonly type: AnnotationType;
@@ -77,6 +83,10 @@ export function assertAnnotationSource(source: AnnotationSource): void {
   source.rects.forEach(assertNormalizedRect);
   if (source.type === "text" && !source.selectedText?.trim()) {
     throw new Error("text annotations require selectedText");
+  }
+  if (source.textAnchor && (source.type !== "text" || !Number.isSafeInteger(source.textAnchor.start)
+      || source.textAnchor.start < 0 || typeof source.textAnchor.quote !== "string" || !source.textAnchor.quote.trim())) {
+    throw new Error("Invalid document text anchor");
   }
   if (source.type === "text" && source.textFingerprint !== undefined && !source.textFingerprint.trim()) {
     throw new Error("textFingerprint must be non-empty when provided");

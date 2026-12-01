@@ -31,6 +31,11 @@ export interface AnnotationChatTurn {
   readonly answer: string;
 }
 
+export interface PdfChatSearchHit {
+  readonly page: number;
+  readonly excerpt: string;
+}
+
 export interface AnnotationChatPayload extends Pick<AnalysisProviderPayload, "currentAnnotation" | "samePdfAnnotations"> {
   readonly conclusion: string;
   readonly pageText: string;

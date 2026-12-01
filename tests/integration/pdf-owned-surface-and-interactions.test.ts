@@ -222,7 +222,7 @@ describe("owned PDF surface and interactions", () => {
     expect(onRegionPreview).toHaveBeenLastCalledWith({ page: 2, rect: { left: 20, top: 20, width: 100, height: 50 } });
     root.reader.dispatch("pointerup", pointer(root.page, 130, 90));
     expect(onRegionPreview).toHaveBeenLastCalledWith(null);
-    root.reader.dispatch("keydown", key("r"));
+    interactions.setRegionMode(true);
     root.reader.dispatch("keydown", key("ArrowRight"));
     root.reader.dispatch("keydown", key("ArrowDown", true));
     expect(onRegionPreview).toHaveBeenLastCalledWith({ page: 2, rect: { left: 24, top: 24, width: 84, height: 76 } });

@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { FuzzySuggestModal, TFile } from "obsidian";
+import { describe, expect, it, vi } from "vitest";
 import PdfContextualAnnotationPlugin from "../../src/main";
 import { AnalysisArtifactWriter } from "../../src/analysis/analysis-writer";
 import { createPdfHash } from "../../src/domain/annotation";
@@ -93,6 +94,39 @@ describe("plugin startup recovery", () => {
     expect(events).toEqual([]);
   });
 
+  it("opens supported vault documents from the ribbon picker and displays their full paths", async () => {
+    const app = new FakeObsidianApp(new InMemoryVaultFileSystem(), []);
+    const files = [
+      ["Papers/Study.pdf", "pdf"],
+      ["Archive/Study.PDF", "PDF"],
+      ["Papers/Study.md", "md"],
+      ["Papers/Study.txt", "txt"],
+      ["Papers/Study.htm", "htm"],
+      ["Papers/Study.html", "html"],
+      ["Papers/Study.doc", "doc"],
+      ["Papers/Study.docx", "docx"],
+      ["Papers/Study.csv", "csv"]
+    ].map(([path, extension]) => Object.assign(new TFile(), { path, extension }));
+    app.vault.getFiles = () => files;
+    const plugin = new TestablePlugin(app, { id: "pdf-contextual-annotation-agent", name: "PDF Contextual Annotation Agent", version: "0.1.0" }, []);
+    const ribbon = vi.spyOn(plugin, "addRibbonIcon");
+    const activate = vi.spyOn(plugin, "activateWorkbench").mockRejectedValue(new Error("Workbench unavailable"));
+    const open = vi.spyOn(FuzzySuggestModal.prototype, "open");
+    try {
+      await plugin.onload();
+      expect(ribbon).toHaveBeenCalledWith("file-search", "ReadCopilot: Open document", expect.any(Function));
+      ribbon.mock.calls[0][2]({} as MouseEvent);
+      expect(open).toHaveBeenCalledOnce();
+      const picker = open.mock.contexts[0] as FuzzySuggestModal<TFile>;
+      expect(picker.getItems()).toEqual(files.slice(0, -1));
+      expect(picker.getItemText(files[1])).toBe("Archive/Study.PDF");
+      picker.onChooseItem(files[1], {} as KeyboardEvent);
+      expect(activate).toHaveBeenCalledWith(files[1]);
+    } finally {
+      open.mockRestore();
+    }
+  });
+
   it("retries analysis with an existing backup folder through the Obsidian adapter", async () => {
     const fs = new InMemoryVaultFileSystem();
     const vaultFs = new ObsidianVaultFileSystem({ adapter: new FakeVaultAdapter(fs) } as never);
@@ -164,7 +198,7 @@ class FakeObsidianApp {
     getSecret: () => "",
     setSecret: () => undefined
   };
-  readonly vault: unknown;
+  readonly vault: { adapter: FakeVaultAdapter; getFiles?: () => TFile[] };
   readonly workspace: unknown;
   queueProcessAttempts = 0;
 

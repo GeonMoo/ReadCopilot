@@ -1,6 +1,14 @@
+.pdf-agent-vault-picker:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: -2px;
+}
+
 .pdf-agent-workbench {
+  --pdf-agent-sidebar-size: clamp(min(210px, 60%), var(--pdf-agent-sidebar-width, min(29%, 340px)), 60%);
+  --pdf-agent-sidebar-grip: var(--size-4-3);
+  position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, clamp(210px, 29%, 340px));
+  grid-template-columns: minmax(0, 1fr) var(--pdf-agent-sidebar-size);
   grid-template-rows: minmax(0, 1fr);
   height: 100%;
   min-height: 0;
@@ -9,8 +17,39 @@
   font-family: var(--font-interface);
 }
 
+.pdf-agent-workbench.pdf-agent-sidebar-collapsed {
+  --pdf-agent-sidebar-size: 0px;
+}
+
+.pdf-agent-sidebar-divider {
+  position: absolute;
+  grid-area: 1 / 2 / 2 / 3;
+  inset-block: 0;
+  inset-inline-start: calc(var(--pdf-agent-sidebar-grip) / -2);
+  width: var(--pdf-agent-sidebar-grip);
+  z-index: 4;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+}
+
+.pdf-agent-sidebar-divider:is(:hover, :active, :focus-visible)::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 50%;
+  width: 2px;
+  background: var(--interactive-accent);
+}
+
+.pdf-agent-side[hidden],
+.pdf-agent-sidebar-divider[hidden] {
+  display: none;
+}
+
 .pdf-agent-reading-panel {
   display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   grid-template-rows: auto minmax(0, 1fr);
   min-width: 0;
   min-height: 0;
@@ -27,6 +66,7 @@
 }
 
 .pdf-agent-toolbar {
+  grid-column: 1 / -1;
   gap: var(--size-4-3);
   padding: var(--size-4-1) var(--size-4-2);
   border-bottom: 1px solid var(--background-modifier-border);
@@ -109,12 +149,99 @@
   background: var(--background-secondary);
 }
 
+.pdf-agent-annotation-track {
+  position: relative;
+  inline-size: var(--size-4-4);
+  background: var(--background-secondary);
+}
+
+.pdf-agent-workbench button.pdf-agent-annotation-marker {
+  position: absolute;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  cursor: pointer;
+}
+
+.pdf-agent-annotation-track .pdf-agent-annotation-marker {
+  inset-inline: 0;
+  inset-block-start: clamp(0px, calc(var(--pdf-agent-marker-position, 0%) - var(--size-4-1)), calc(100% - var(--size-4-2)));
+  inline-size: 100%;
+  block-size: var(--size-4-2);
+}
+
+.pdf-agent-annotation-marker::after {
+  content: "";
+  position: absolute;
+  border-radius: var(--radius-s);
+  background: var(--pdf-agent-mark-color);
+}
+
+.pdf-agent-annotation-track .pdf-agent-annotation-marker::after {
+  inset-inline: 2px var(--size-4-1);
+  inset-block-start: 50%;
+  block-size: 2px;
+  transform: translateY(-50%);
+}
+
+.pdf-agent-annotation-marker:is(:hover, :focus-visible) {
+  z-index: 1;
+}
+
+.pdf-agent-annotation-track .pdf-agent-annotation-marker:is(:hover, :focus-visible)::after {
+  block-size: var(--size-4-1);
+}
+
 .pdf-agent-surface {
   display: grid;
   justify-items: center;
   gap: var(--size-4-4);
   width: max-content;
   margin-inline: auto;
+}
+
+.pdf-agent-flow-surface {
+  width: min(100%, 52rem);
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.pdf-agent-document-page {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+  background: var(--background-primary);
+  border-radius: var(--radius-m);
+}
+
+.pdf-agent-document-text {
+  display: flow-root;
+  padding: var(--size-4-6);
+  color: var(--text-normal);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.pdf-agent-document-text :is(img, table) {
+  max-width: 100%;
+}
+
+.pdf-agent-document-text .pdf-agent-display-math {
+  overflow-x: auto;
+}
+
+.pdf-agent-document-text .pdf-agent-plain-text {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  white-space: pre-wrap;
+}
+
+.pdf-agent-document-status,
+.pdf-agent-empty-document {
+  padding: var(--size-4-4);
+  color: var(--text-muted);
 }
 
 .pdf-agent-page {
@@ -255,24 +382,102 @@
 }
 
 .pdf-agent-side {
+  grid-area: 1 / 2;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
   min-width: 0;
   min-height: 0;
-  overflow: auto;
+  overflow: hidden;
   border-inline-start: 1px solid var(--background-modifier-border);
   background: var(--background-primary);
-  padding: var(--size-4-3);
   font-size: var(--font-ui-small);
+  line-height: 1.5;
+}
+
+.pdf-agent-sidebar-header {
+  display: grid;
+  gap: var(--size-4-2);
+  min-inline-size: 0;
+  padding: var(--size-4-3);
+  border-block-end: 1px solid var(--background-modifier-border);
+}
+
+.pdf-agent-sidebar-results {
+  min-inline-size: 0;
+  overflow: auto;
+  padding: var(--size-4-3);
+}
+
+.pdf-agent-reading-scale {
+  padding-block-start: var(--size-4-1);
+}
+
+.pdf-agent-reading-summary-header {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--size-4-2);
+  align-items: baseline;
+}
+
+.pdf-agent-reading-title {
+  overflow: hidden;
+  color: var(--text-normal);
+  font-weight: var(--font-semibold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pdf-agent-reading-percentage {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.pdf-agent-reading-scale > input[type="range"] {
+  display: block;
+  box-sizing: content-box;
+  width: 100%;
+  margin: 0;
+  padding: var(--size-4-2) 0;
+  background-clip: content-box;
+}
+
+.pdf-agent-annotation-glance {
+  position: relative;
+  block-size: var(--size-4-3);
+  margin-inline: var(--size-4-1);
+}
+
+.pdf-agent-annotation-glance:empty {
+  display: none;
+}
+
+.pdf-agent-annotation-glance .pdf-agent-annotation-marker {
+  inset-block: 0;
+  inset-inline-start: clamp(0px, calc(var(--pdf-agent-marker-position, 0%) - var(--size-4-1)), calc(100% - var(--size-4-2)));
+  inline-size: var(--size-4-2);
+  block-size: 100%;
+}
+
+.pdf-agent-annotation-glance .pdf-agent-annotation-marker::after {
+  inset-block: 1px;
+  inset-inline-start: 50%;
+  inline-size: 2px;
+  transform: translateX(-50%);
+}
+
+.pdf-agent-annotation-glance .pdf-agent-annotation-marker:is(:hover, :focus-visible)::after {
+  inline-size: var(--size-4-1);
 }
 
 .pdf-agent-search-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--size-4-2);
-  margin-bottom: var(--size-4-2);
 }
 
 .pdf-agent-search {
-  flex: 1;
+  flex: 1 1 7rem;
   min-width: 0;
 }
 
@@ -283,6 +488,7 @@
 .pdf-agent-search-row select {
   field-sizing: content;
   flex: none;
+  max-inline-size: 100%;
   font-size: inherit;
 }
 
@@ -299,7 +505,12 @@
 
 .pdf-agent-notes {
   display: grid;
-  gap: var(--size-4-1);
+  gap: var(--size-4-4);
+}
+
+.pdf-agent-note-group {
+  display: grid;
+  gap: var(--size-4-2);
 }
 
 .pdf-agent-note-row {
@@ -317,7 +528,7 @@
   width: 100%;
   height: auto;
   min-height: 36px;
-  padding: var(--size-4-2);
+  padding: var(--size-4-2) var(--size-4-3);
   padding-inline-end: 32px;
   border: 0;
   border-radius: var(--radius-s);
@@ -368,13 +579,20 @@
 }
 
 .pdf-agent-note-page {
+  margin: 0;
   color: var(--text-muted);
+  font-size: var(--font-ui-small);
+  font-weight: var(--font-semibold);
   font-variant-numeric: tabular-nums;
 }
 
 .pdf-agent-note-text,
 .pdf-agent-conclusion-content {
   overflow-wrap: anywhere;
+}
+
+.pdf-agent-note-text {
+  letter-spacing: 0.01em;
 }
 
 .pdf-agent-conclusion > summary,
@@ -466,10 +684,51 @@
   display: none;
 }
 
-.pdf-agent-chat-transcript {
-  max-height: 45vh;
+.modal.pdf-agent-chat-modal {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  max-block-size: 61.8vh;
+  max-block-size: 61.8dvh;
+  overflow: hidden;
+}
+
+.pdf-agent-chat-modal .modal-title {
+  flex: none;
+}
+
+.pdf-agent-chat-modal .modal-content {
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
   overflow: auto;
+}
+
+.pdf-agent-chat-modal :is(.pdf-agent-chat-context, form) {
+  flex: none;
+}
+
+.pdf-agent-chat-modal .pdf-agent-conclusion-editor {
+  max-block-size: 18vh;
+}
+
+.pdf-agent-chat-transcript {
+  min-block-size: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
   margin-bottom: var(--size-4-3);
+}
+
+.pdf-agent-chat-search-option {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--size-4-1);
+  margin-inline-end: auto;
+  color: var(--text-muted);
+}
+
+.pdf-agent-chat-draft {
+  white-space: pre-wrap;
 }
 
 .pdf-agent-chat-turn {
@@ -544,17 +803,34 @@
 @media (max-width: 820px) {
   .pdf-agent-workbench {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr) minmax(0, 30%);
+    grid-template-rows: minmax(0, 1fr) minmax(0, clamp(30%, 210px, 50%));
   }
 
   .pdf-agent-side {
+    grid-area: 2 / 1;
     border-inline-start: 0;
     border-top: 1px solid var(--background-modifier-border);
+  }
+
+  .pdf-agent-workbench.pdf-agent-sidebar-collapsed {
+    grid-template-rows: minmax(0, 1fr);
+  }
+
+  .pdf-agent-sidebar-divider {
+    display: none;
   }
 }
 
 @media (pointer: coarse) {
-  .pdf-agent-workbench :is(button.pdf-agent-tool, .pdf-agent-custom-color, button.pdf-agent-note-link, .pdf-agent-search-row select, .pdf-agent-analysis-retry button),
+  .pdf-agent-workbench {
+    --pdf-agent-sidebar-grip: 44px;
+  }
+
+  .pdf-agent-reading-scale > input[type="range"] {
+    padding-block: 22px;
+  }
+
+  .pdf-agent-workbench :is(button.pdf-agent-tool, .pdf-agent-custom-color, button.pdf-agent-note-link, .pdf-agent-search-row select, .pdf-agent-search input, .pdf-agent-analysis-retry button),
   .pdf-agent-version-links :is(a, button),
   .pdf-agent-annotation-modal button {
     min-width: 44px;

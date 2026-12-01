@@ -20,9 +20,19 @@ export class Plugin {
     return;
   }
 
+  registerExtensions(_extensions: string[], _type: string): void {}
+
   registerHoverLinkSource(_id: string, _info: unknown): void {
     return;
   }
+
+  addRibbonIcon(_icon: string, _title: string, _callback: () => void) {
+    return { addClass() {}, setAttribute() {}, tabIndex: -1 };
+  }
+
+  registerDomEvent(): void {}
+
+  register(): void {}
 
   addCommand<T>(command: T): T {
     return command;
@@ -39,6 +49,13 @@ export class Plugin {
   async saveData(data: unknown): Promise<void> {
     this.data = data;
   }
+}
+
+export class FuzzySuggestModal<T> {
+  constructor(readonly app: unknown) {}
+
+  setPlaceholder(_placeholder: string): void {}
+  open(): void {}
 }
 
 export class PluginSettingTab {
@@ -68,6 +85,8 @@ export class ItemView {
     this.leaf = leaf;
   }
 }
+
+export class FileView extends ItemView {}
 
 export class Notice {
   constructor(readonly message: string) {}

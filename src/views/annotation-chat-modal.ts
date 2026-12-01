@@ -12,12 +12,13 @@ export function createAnnotationChatModal(
   owner: Component,
   details: { page: number; selectedText?: string; sourcePath: string },
   turns: ChatTurn[],
-  ask: (question: string, signal: AbortSignal) => Promise<string>,
+  ask: (question: string, searchWholePdf: boolean, signal: AbortSignal, onDelta: (delta: string) => void) => Promise<string>,
   save: (entry: string) => Promise<void>
 ): Modal {
   const modal = new Modal(app).setTitle("Chat with this");
   const component = owner.addChild(new Component());
   const lifetime = new AbortController();
+  modal.modalEl.addClass("pdf-agent-chat-modal");
   modal.contentEl.addClass("pdf-agent-annotation-modal");
   modal.contentEl.createEl("p", {
     cls: "pdf-agent-chat-context",
@@ -31,14 +32,25 @@ export function createAnnotationChatModal(
   });
   const status = form.createEl("p", { cls: "pdf-agent-chat-status", attr: { role: "status" } });
   const actions = form.createDiv("modal-button-container");
+  const searchLabel = actions.createEl("label", { cls: "pdf-agent-chat-search-option" });
+  const search = searchLabel.createEl("input", { attr: { type: "checkbox" } });
+  searchLabel.createSpan({ text: "Search full document" });
   const askButton = actions.createEl("button", { text: "Ask", cls: "mod-cta", attr: { type: "submit" } });
 
-  const showTurn = (turn: ChatTurn) => {
+  const addTurn = (question: string) => {
     const article = transcript.createEl("article", { cls: "pdf-agent-chat-turn" });
-    article.createEl("p", { text: turn.question, cls: "pdf-agent-chat-question" });
-    const answer = article.createDiv("markdown-rendered");
+    article.createEl("p", { text: question, cls: "pdf-agent-chat-question" });
+    return { article, answer: article.createDiv() };
+  };
+  const scrollToEnd = () => { transcript.scrollTop = transcript.scrollHeight; };
+  const isNearEnd = () => transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight <= 24;
+  const showTurn = (turn: ChatTurn, { article, answer } = addTurn(turn.question), follow = true) => {
+    answer.empty();
+    answer.removeClass("pdf-agent-chat-draft");
+    answer.addClass("markdown-rendered");
     void MarkdownRenderer.render(app, normalizeConclusionMath(turn.answer), answer, details.sourcePath, component)
-      .catch(() => { answer.setText(turn.answer); });
+      .catch(() => { answer.setText(turn.answer); })
+      .finally(() => { if (follow) scrollToEnd(); });
     const add = article.createEl("button", {
       text: turn.saved ? "Added to conclusion" : "Add to conclusion", attr: { type: "button" }
     });
@@ -65,34 +77,59 @@ export function createAnnotationChatModal(
       });
       void showSaveStatus(turn.saving);
     });
-    transcript.scrollTop = transcript.scrollHeight;
+    if (follow) scrollToEnd();
   };
-  turns.forEach(showTurn);
+  turns.forEach((turn) => showTurn(turn));
+  let failedTurn: HTMLElement | undefined;
+  component.registerDomEvent(input, "keydown", (event) => {
+    if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    if (!event.repeat && !askButton.disabled) form.requestSubmit();
+  });
   component.registerDomEvent(form, "submit", (event) => {
     event.preventDefault();
     const question = input.value.trim();
     if (!question || askButton.disabled) return;
+    failedTurn?.remove();
+    failedTurn = undefined;
+    const draft = addTurn(question);
+    draft.answer.addClass("pdf-agent-chat-draft");
+    const text = draft.answer.ownerDocument.createTextNode("");
+    draft.answer.append(text);
     askButton.disabled = true;
     input.readOnly = true;
-    status.setText("Waiting for an answer…");
-    void ask(question, lifetime.signal).then((answer) => {
+    search.disabled = true;
+    status.setText(search.checked ? "Checking the PDF for relevant passages…" : "Waiting for an answer…");
+    scrollToEnd();
+    void ask(question, search.checked, lifetime.signal, (delta) => {
+      if (lifetime.signal.aborted) return;
+      const follow = isNearEnd();
+      if (!text.length) status.setText("Answering…");
+      text.appendData(delta);
+      if (follow) scrollToEnd();
+    }).then((answer) => {
       if (lifetime.signal.aborted) return;
       const turn = { question, answer };
+      const follow = isNearEnd();
       turns.push(turn);
-      showTurn(turn);
       input.value = "";
       status.setText("");
+      showTurn(turn, draft, follow);
     }).catch((reason: unknown) => {
-      if (!lifetime.signal.aborted) status.setText(errorMessage(reason));
+      if (lifetime.signal.aborted) return;
+      if (text.length) failedTurn = draft.article;
+      else draft.article.remove();
+      status.setText(errorMessage(reason));
     }).finally(() => {
       if (lifetime.signal.aborted) return;
       input.readOnly = false;
+      search.disabled = false;
       askButton.disabled = false;
       input.focus();
     });
   });
   modal.onOpen = () => {
-    transcript.scrollTop = transcript.scrollHeight;
+    scrollToEnd();
     input.focus();
   };
   modal.onClose = () => {

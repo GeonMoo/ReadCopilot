@@ -7,7 +7,7 @@ import { reconcileAnalysisBundle } from "./analysis-writer";
 import { ContextSelector } from "./context-selector";
 import { ProviderClient } from "./provider/provider-client";
 import { createProviderConfig, supportsVision } from "./provider/provider-config";
-import type { AnnotationChatTurn } from "./provider/analysis-provider";
+import type { AnnotationChatTurn, PdfChatSearchHit } from "./provider/analysis-provider";
 
 export interface AnnotationChatInput {
   readonly annotationId: string;
@@ -15,18 +15,21 @@ export interface AnnotationChatInput {
   readonly pageText: string;
   readonly question: string;
   readonly history: readonly AnnotationChatTurn[];
+  readonly searchPdf?: (terms: readonly string[]) => readonly PdfChatSearchHit[];
 }
 
 export async function askAboutAnnotation(
   fs: VaultFileSystem, settings: PdfContextualAnnotationSettings, secrets: SecretStore,
-  input: AnnotationChatInput, signal: AbortSignal
+  input: AnnotationChatInput, signal: AbortSignal, onDelta?: (delta: string) => void
 ): Promise<string> {
   const { annotationId, pdfHash, pageText, history } = input;
   const question = input.question.trim();
   if (!question) throw new Error("Enter a question.");
   signal.throwIfAborted();
   const { annotationsRoot } = settings;
-  const { payload } = await new ContextSelector(fs, annotationsRoot).select({ annotationId, pdfHash, question });
+  const { payload } = await new ContextSelector(fs, annotationsRoot).select({
+    annotationId, pdfHash, question, contextBudget: settings.contextBudget
+  });
   const { currentAnnotation, samePdfAnnotations } = payload;
   const { metadata } = currentAnnotation;
   const config = createProviderConfig(settings);
@@ -51,6 +54,6 @@ export async function askAboutAnnotation(
   const apiKey = await secrets.getProviderApiKey(config.providerId);
   return new ProviderClient({ config, apiKey }).chat(
     { currentAnnotation, samePdfAnnotations, conclusion, pageText, captureEvidence, question, history },
-    signal, capture?.byteLength ? capture : undefined
+    signal, capture?.byteLength ? capture : undefined, { onDelta, searchPdf: input.searchPdf }
   );
 }

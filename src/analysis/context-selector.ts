@@ -1,5 +1,6 @@
 import type { AnnotationMetadata } from "../domain/annotation";
 import type { ContextDecision, ContextManifest } from "../domain/context-manifest";
+import type { ContextBudget } from "../settings/plugin-settings";
 import { PositionIndex, type PositionIndexEntry } from "../storage/position-index";
 import { AnalysisQueue } from "../queue/analysis-queue";
 import { analysisArtifactDirectory, annotationDirectory, joinVaultPath } from "../storage/vault-paths";
@@ -18,6 +19,7 @@ export interface ContextSelectionInput {
   readonly pdfHash: string;
   readonly profileNotePath?: string;
   readonly question?: string;
+  readonly contextBudget?: ContextBudget;
 }
 
 export interface ContextSelection {
@@ -68,7 +70,8 @@ export class ContextSelector {
     const describeCapture = (description: string) => {
       if (description.trim()) selected[0] = { ...selected[0], excerpt: "框选图提取：" + excerpt(description) };
     };
-    if (!includeContext) {
+    const { minimumTokens = 0, maximumTokens = Infinity } = input.contextBudget ?? {};
+    if (!includeContext || maximumTokens === 0) {
       return { ...selection, prepareContext: async (description) => describeCapture(description) };
     }
 
@@ -82,19 +85,28 @@ export class ContextSelector {
       );
       if (candidate) candidates.push(candidate);
     }
-    const admit = (candidate: AnalysisContextAnnotation, item: ContextDecision, history?: string) => {
+    let contextTokens = 0;
+    const admit = (candidate: AnalysisContextAnnotation, item: ContextDecision, history?: string): boolean => {
+      const annotation: AnalysisContextAnnotation = {
+        ...candidate, relevance: item.relevance, reason: item.reason,
+        historicalInterpretation: history ? { label: "历史解读", excerpt: history } : undefined
+      };
+      const size = estimateTokens(JSON.stringify(annotation));
+      if (contextTokens + size > maximumTokens) {
+        rejected.set(item.annotationId, { ...item, reason: "超出相关标注上下文预算" });
+        return false;
+      }
+      contextTokens += size;
       rejected.delete(item.annotationId);
       adopted.add(item.annotationId);
       selected.push(item);
-      samePdfAnnotations.push({
-        ...candidate, relevance: item.relevance, reason: item.reason,
-        historicalInterpretation: history ? { label: "历史解读", excerpt: history } : undefined
-      });
+      samePdfAnnotations.push(annotation);
+      return true;
     };
     const rank = (query: string, entries: readonly AnalysisContextAnnotation[], histories?: ReadonlyMap<string, string>) => {
       const queryTerms = terms(query);
       return entries.map((candidate) => {
-        const rawMatch = match(queryTerms, candidate.metadata.source.selectedText ?? "", Boolean(histories));
+        const rawMatch = match(queryTerms, candidate.metadata.source.selectedText ?? "", Boolean(histories) || minimumTokens > 0);
         const history = histories?.get(candidate.annotationId);
         const historyMatch = history ? match(queryTerms, history, true) : undefined;
         const useHistory = Boolean(historyMatch?.score && historyMatch.score > rawMatch.score);
@@ -115,11 +127,12 @@ export class ContextSelector {
       prepared = true;
       describeCapture(captureDescription);
       for (const { candidate, match: hit } of rank([current.metadata.source.selectedText, captureDescription].join(" "), candidates)) {
-        if (hit.score && samePdfAnnotations.length < INITIAL_LIMIT) {
+        const eligible = hit.score > 0 && (!hit.weak || contextTokens < minimumTokens);
+        if (eligible && samePdfAnnotations.length < INITIAL_LIMIT) {
           admit(candidate, decision(candidate, "原始标注命中 " + hit.terms.join("、"), hit.score, "initial", hit.terms[0]));
         } else {
           rejected.set(candidate.annotationId, decision(candidate,
-            hit.score ? "起始证据已达 3 条" : "与当前标注没有足够的文本匹配",
+            eligible ? "起始证据已达 3 条" : "与当前标注没有足够的文本匹配",
             hit.score, "initial", hit.terms[0]));
         }
       }
@@ -129,7 +142,7 @@ export class ContextSelector {
     let added = 0;
     let histories: Map<string, string> | undefined;
     const searchContext = async (query: string) => {
-      if (searches >= SEARCH_LIMIT || added >= SUPPLEMENT_LIMIT) return false;
+      if (searches >= SEARCH_LIMIT || added >= SUPPLEMENT_LIMIT || contextTokens >= maximumTokens) return false;
       searches += 1;
       const boundedQuery = query.trim().slice(0, 240);
       if (!terms(boundedQuery).length) return searches < SEARCH_LIMIT;
@@ -151,10 +164,9 @@ export class ContextSelector {
           rejected.set(candidate.annotationId, { ...item, reason: reason + "，补充证据已达 3 条" });
           continue;
         }
-        admit(candidate, item, history);
-        added += 1;
+        if (admit(candidate, item, history)) added += 1;
       }
-      return searches < SEARCH_LIMIT && added < SUPPLEMENT_LIMIT;
+      return searches < SEARCH_LIMIT && added < SUPPLEMENT_LIMIT && contextTokens < maximumTokens;
     };
     if (input.question !== undefined) {
       await prepareContext("");
@@ -205,7 +217,13 @@ function terms(text: string): readonly string[] {
   }).filter(Boolean);
 }
 
-function match(query: readonly string[], text: string, supplemental: boolean): { score: number; terms: string[] } {
+function estimateTokens(text: string): number {
+  // shortcut: estimates from character mix; use a model tokenizer if exact usage is needed.
+  const ascii = text.replace(/[^\x00-\x7f]/g, "").length;
+  return Math.ceil(ascii * 0.3 + (text.length - ascii) * 0.6);
+}
+
+function match(query: readonly string[], text: string, allowWeak: boolean): { score: number; terms: string[]; weak?: boolean } {
   const textTerms = terms(text);
   const words = new Set(textTerms);
   const hits = [...new Set(query.filter((word) => words.has(word)))];
@@ -214,6 +232,6 @@ function match(query: readonly string[], text: string, supplemental: boolean): {
   const phrase = query.some((word, index) => pairs.has(word + " " + query[index + 1]));
   const longTerm = hits.some((word) => word.length >= 7);
   // shortcut: lexical matching has no synonym expansion; add it only if observed misses justify another signal.
-  const score = phrase ? 1 : hits.length >= 3 ? 0.85 : hits.length === 2 ? 0.7 : longTerm ? 0.55 : supplemental ? 0.4 : 0;
-  return { score, terms: hits.slice(0, 5) };
+  const score = phrase ? 1 : hits.length >= 3 ? 0.85 : hits.length === 2 ? 0.7 : longTerm ? 0.55 : allowWeak ? 0.4 : 0;
+  return { score, terms: hits.slice(0, 5), weak: score === 0.4 };
 }

@@ -1,4 +1,5 @@
 import { distinctTextRects, type ViewportRect } from "../domain/coordinates";
+import { anchorDocumentRange, documentQuoteRanges } from "../integration/document/text-anchor";
 import type { PdfCaptureSelection } from "../integration/pdf/pdf-surface-adapter";
 
 export interface PdfWorkbenchInteractionController {
@@ -61,7 +62,7 @@ export class PdfWorkbenchInteractions {
     this.setMode(enabled ? "pan" : "select");
   }
 
-  private setMode(mode: InteractionMode): void {
+  setMode(mode: InteractionMode): void {
     const { root } = this.options;
     this.cancelPointer();
     this.mode = mode;
@@ -191,11 +192,6 @@ export class PdfWorkbenchInteractions {
   }
 
   private readonly onKeyDown = (event: KeyboardEvent): void => {
-    if (event.key === "r" || event.key === "R") {
-      this.setRegionMode(this.mode !== "region");
-      event.preventDefault();
-      return;
-    }
     if (this.mode === "pan" && event.key === "Escape") {
       this.setPanMode(false);
       event.preventDefault();
@@ -243,7 +239,12 @@ export class PdfWorkbenchInteractions {
     if (!page) {
       return null;
     }
-    const rects = measureTextRange(range, page.element);
+    const documentText = page.element.querySelector<HTMLElement>(".pdf-agent-document-text");
+    const textAnchor = documentText ? anchorDocumentRange(range, documentText) : undefined;
+    if (documentText && !textAnchor) return null;
+    const rects = documentText && textAnchor
+      ? Array.from(documentQuoteRanges(documentText, textAnchor)).flatMap((part) => measureTextRange(part, page.element))
+      : measureTextRange(range, page.element);
     if (rects.length === 0) {
       return null;
     }
@@ -251,7 +252,8 @@ export class PdfWorkbenchInteractions {
       type: "text",
       page: page.page,
       selectedText: selection.toString(),
-      rects
+      rects,
+      ...(textAnchor ? { textAnchor } : {})
     };
   }
 
@@ -343,8 +345,8 @@ function firstVisiblePage(root: HTMLElement): number | null {
 
 function pageGeometry(element: HTMLElement): { bounds: DOMRect; scale: number } {
   const bounds = element.getBoundingClientRect();
-  const width = Number.parseFloat(element.style.width);
-  // Convert screen coordinates to the pixels of the original PDF canvas.
+  const width = Number.parseFloat(element.style.width) || element.offsetWidth;
+  // Convert screen coordinates to unzoomed page pixels.
   return { bounds, scale: width > 0 && bounds.width > 0 ? bounds.width / width : 1 };
 }
 

@@ -2,7 +2,10 @@ import { App, Notice, PluginSettingTab, Setting } from "obsidian";
 import { ProviderClient } from "../analysis/provider/provider-client";
 import { createProviderConfig, supportsVision } from "../analysis/provider/provider-config";
 import type PdfContextualAnnotationPlugin from "../main";
-import { deleteProviderProfile, normalizeProvider, PROVIDER_NAMES, providerChoice, rememberProvider, selectProvider, type ProviderChoice, type ProviderSettings } from "./plugin-settings";
+import { PDF_WORKBENCH_VIEW_TYPE } from "../integration/pdf/pdf-surface-adapter";
+import { notifyWorkbenchFailure, PdfWorkbenchView } from "../views/pdf-workbench-view";
+import { DEEPSEEK_MAX_OUTPUT_TOKENS, deleteProviderProfile, normalizeContextBudget, normalizeProvider, PROVIDER_NAMES, providerChoice, rememberProvider, selectProvider, type ProviderChoice, type ProviderSettings } from "./plugin-settings";
+import { WORKBENCH_ACTIONS, WORKBENCH_HOTKEYS, workbenchHotkeyFromEvent } from "./workbench-hotkeys";
 
 export class PdfContextualAnnotationSettingTab extends PluginSettingTab {
   constructor(app: App, private readonly plugin: PdfContextualAnnotationPlugin) {
@@ -12,6 +15,14 @@ export class PdfContextualAnnotationSettingTab extends PluginSettingTab {
   display(): void {
     const { containerEl } = this;
     containerEl.empty();
+
+    new Setting(containerEl)
+      .setName("Open PDFs on single click")
+      .setDesc("Open PDFs in ReadCopilot when you click them in Obsidian’s file explorer.")
+      .addToggle((toggle) => toggle.setValue(this.plugin.settings.openPdfFromFileExplorer).onChange((value) => {
+        this.plugin.settings = { ...this.plugin.settings, openPdfFromFileExplorer: value };
+        void this.plugin.persistSettings().catch(notifyWorkbenchFailure);
+      }));
 
     new Setting(containerEl)
       .setName("Annotations root")
@@ -34,6 +45,60 @@ export class PdfContextualAnnotationSettingTab extends PluginSettingTab {
         }));
 
     this.displayProviderSettings();
+    this.displayHotkeySettings();
+  }
+
+  private displayHotkeySettings(): void {
+    const { containerEl, plugin } = this;
+    new Setting(containerEl).setName("Hotkeys").setHeading();
+    containerEl.createEl("p", {
+      cls: "setting-item-description",
+      text: "Focus a shortcut field and press a letter, number, +, −, =, or F1–F12. You can hold Ctrl, Alt, Shift, or Meta."
+    });
+    for (const action of WORKBENCH_ACTIONS) {
+      const { label, key: defaultKey } = WORKBENCH_HOTKEYS[action];
+      const row = new Setting(containerEl).setName(label).setDesc(`Default: ${defaultKey}`);
+      row.addText((text) => {
+        text.setValue(plugin.settings.hotkeys[action]);
+        text.inputEl.readOnly = true;
+        text.inputEl.setAttribute("aria-label", `${label} shortcut`);
+        const setKey = (key: string) => {
+          const { hotkeys } = plugin.settings;
+          if (hotkeys[action] === key) {
+            return;
+          }
+          const conflict = WORKBENCH_ACTIONS.find((other) => hotkeys[other] === key);
+          if (conflict) {
+            new Notice(`${key} is already assigned to ${WORKBENCH_HOTKEYS[conflict].label}.`);
+            return;
+          }
+          plugin.settings = { ...plugin.settings, hotkeys: { ...hotkeys, [action]: key } };
+          text.setValue(key);
+          for (const { view } of this.app.workspace.getLeavesOfType(PDF_WORKBENCH_VIEW_TYPE)) {
+            if (view instanceof PdfWorkbenchView) {
+              view.refreshHotkeyLabels();
+            }
+          }
+          void plugin.persistSettings().catch((error: unknown) => {
+            new Notice(error instanceof Error ? error.message : String(error));
+          });
+        };
+        text.inputEl.onkeydown = (event) => {
+          const key = workbenchHotkeyFromEvent(event);
+          if (key) {
+            event.preventDefault();
+            event.stopPropagation();
+            if (!event.repeat) {
+              setKey(key);
+            }
+          }
+        };
+        row.addButton((button) => {
+          button.setButtonText("Reset").onClick(() => setKey(defaultKey));
+          button.buttonEl.setAttribute("aria-label", `Reset ${label} shortcut`);
+        });
+      });
+    }
   }
 
   private displayProviderSettings(): void {
@@ -175,6 +240,27 @@ export class PdfContextualAnnotationSettingTab extends PluginSettingTab {
         });
       });
 
+    if (choice === "deepseek") {
+      addTokenSetting(containerEl, "Output token limit",
+        "Maximum tokens per DeepSeek response, including thinking. Leave blank to use the model maximum.",
+        provider.deepSeekMaxOutputTokens, String(DEEPSEEK_MAX_OUTPUT_TOKENS), (value) => {
+          updateProvider({ deepSeekMaxOutputTokens: value });
+        });
+    }
+
+    const { contextBudget } = plugin.settings;
+    const updateContextBudget = (patch: Partial<typeof contextBudget>) => {
+      const budget = normalizeContextBudget({ ...plugin.settings.contextBudget, ...patch });
+      plugin.settings = { ...plugin.settings, contextBudget: budget };
+      void plugin.persistSettings().catch(reportError);
+    };
+    addTokenSetting(containerEl, "Minimum context tokens",
+      "Target size for related annotations from the same PDF, in estimated tokens. Weaker matches can help reach this target.",
+      contextBudget.minimumTokens, "0", (value) => updateContextBudget({ minimumTokens: value ?? 0 }));
+    addTokenSetting(containerEl, "Maximum context tokens",
+      "Budget for related annotations from the same PDF, in estimated tokens. Leave blank for no token limit. Enter 0 to skip related annotations.",
+      contextBudget.maximumTokens, "No limit", (value) => updateContextBudget({ maximumTokens: value }));
+
     const credential = new Setting(containerEl)
       .setName("Provider API key")
       .setDesc(choice === "minimax-token-plan"
@@ -271,4 +357,27 @@ export class PdfContextualAnnotationSettingTab extends PluginSettingTab {
     }
     void refreshKeyStatus().catch(reportError);
   }
+}
+
+function addTokenSetting(container: HTMLElement, name: string, description: string, value: number | undefined,
+  placeholder: string, save: (tokens: number | undefined) => void): void {
+  new Setting(container).setName(name).setDesc(description).addText((text) => {
+    text.inputEl.type = "number";
+    text.inputEl.min = "0";
+    text.inputEl.step = "1";
+    text.inputEl.setAttribute("aria-label", name);
+    text.setPlaceholder(placeholder).setValue(value === undefined ? "" : String(value));
+    let savedValue = text.getValue();
+    text.inputEl.addEventListener("change", () => {
+      try {
+        if (!text.inputEl.validity.valid) throw new Error("Enter a nonnegative whole number.");
+        const input = text.getValue();
+        save(input === "" ? undefined : text.inputEl.valueAsNumber);
+        savedValue = input;
+      } catch (error) {
+        text.setValue(savedValue);
+        new Notice(error instanceof Error ? error.message : String(error));
+      }
+    });
+  });
 }

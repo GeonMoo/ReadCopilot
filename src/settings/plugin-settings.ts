@@ -1,6 +1,7 @@
 import type { App, Plugin } from "obsidian";
 import { normalizeProfileNotePath } from "../domain/profile";
 import { DEFAULT_TEXT_MARK, normalizeTextMark, type TextMark } from "../domain/annotation";
+import { normalizeWorkbenchHotkeys, type WorkbenchHotkeys } from "./workbench-hotkeys";
 
 export interface ProviderSettings {
   readonly providerId: string;
@@ -13,6 +14,14 @@ export interface ProviderSettings {
   readonly backoffMs: number;
   readonly concurrency: number;
   readonly redactionEnabled: boolean;
+  readonly deepSeekMaxOutputTokens?: number;
+}
+
+export const DEEPSEEK_MAX_OUTPUT_TOKENS = 393216;
+
+export interface ContextBudget {
+  readonly minimumTokens: number;
+  readonly maximumTokens?: number;
 }
 
 export const PROVIDER_NAMES = {
@@ -28,6 +37,9 @@ export interface PdfContextualAnnotationSettings {
   readonly annotationsRoot: string;
   readonly profileNotePath: string;
   readonly textMark: TextMark;
+  readonly openPdfFromFileExplorer: boolean;
+  readonly hotkeys: WorkbenchHotkeys;
+  readonly contextBudget: ContextBudget;
   readonly provider: ProviderSettings;
   readonly providerProfiles: Readonly<Partial<Record<ProviderChoice, ProviderConnection | null>>>;
 }
@@ -36,6 +48,9 @@ export const DEFAULT_SETTINGS: PdfContextualAnnotationSettings = {
   annotationsRoot: "PDF Notes",
   profileNotePath: "Agent Profile.md",
   textMark: DEFAULT_TEXT_MARK,
+  openPdfFromFileExplorer: false,
+  hotkeys: normalizeWorkbenchHotkeys(undefined),
+  contextBudget: { minimumTokens: 0 },
   providerProfiles: {},
   provider: {
     providerId: "manual",
@@ -120,6 +135,11 @@ export function selectProvider(settings: PdfContextualAnnotationSettings, choice
 }
 
 export function normalizeProvider(provider: ProviderSettings): ProviderSettings {
+  const { deepSeekMaxOutputTokens } = provider;
+  if (deepSeekMaxOutputTokens !== undefined && (!Number.isSafeInteger(deepSeekMaxOutputTokens)
+    || deepSeekMaxOutputTokens < 1 || deepSeekMaxOutputTokens > DEEPSEEK_MAX_OUTPUT_TOKENS)) {
+    throw new Error(`DeepSeek output limit must be between 1 and ${DEEPSEEK_MAX_OUTPUT_TOKENS} tokens.`);
+  }
   const providerId = provider.providerId.trim();
   const choice = providerChoice(providerId);
   const apiFormat = provider.apiFormat === "anthropic" ? "anthropic" : "openai";
@@ -147,6 +167,15 @@ export async function saveSettings(plugin: Plugin, settings: PdfContextualAnnota
   await plugin.saveData(normalizeSettings(settings));
 }
 
+export function normalizeContextBudget(budget?: Partial<ContextBudget>): ContextBudget {
+  const { minimumTokens = 0, maximumTokens } = budget ?? {};
+  if (!Number.isSafeInteger(minimumTokens) || minimumTokens < 0
+    || (maximumTokens !== undefined && (!Number.isSafeInteger(maximumTokens) || maximumTokens < minimumTokens))) {
+    throw new Error("Context limits must be nonnegative whole numbers, with the maximum at least the minimum.");
+  }
+  return { minimumTokens, maximumTokens };
+}
+
 export function normalizeSettings(settings: PdfContextualAnnotationSettings): PdfContextualAnnotationSettings {
   const annotationsRoot = settings.annotationsRoot.trim().replace(/\\/g, "/");
   if (!annotationsRoot || annotationsRoot.startsWith("/") || annotationsRoot.includes("..")) {
@@ -160,6 +189,9 @@ export function normalizeSettings(settings: PdfContextualAnnotationSettings): Pd
     annotationsRoot,
     profileNotePath: normalizeProfileNotePath(settings.profileNotePath),
     textMark: normalizeTextMark(settings.textMark),
+    openPdfFromFileExplorer: settings.openPdfFromFileExplorer === true,
+    hotkeys: normalizeWorkbenchHotkeys(settings.hotkeys),
+    contextBudget: normalizeContextBudget(settings.contextBudget),
     provider: normalizeProvider(settings.provider)
   };
 }

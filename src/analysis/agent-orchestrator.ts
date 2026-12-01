@@ -80,7 +80,8 @@ export class AgentOrchestrator {
       selection = await this.selector.select({
         annotationId: acquired.annotationId,
         pdfHash: acquired.pdfHash,
-        profileNotePath: this.options.settings.profileNotePath
+        profileNotePath: this.options.settings.profileNotePath,
+        contextBudget: this.options.settings.contextBudget
       });
       const { settings, fs } = this.options;
       let capturePng: ArrayBuffer | undefined;

@@ -1,4 +1,4 @@
-# PDF Contextual Annotation Agent
+# PDF Read Copilot
 
 面向 Obsidian 的本地优先 PDF 上下文标注插件。阅读 PDF 时可以直接选中文字或框选区域，插件会保存可恢复的原始标注，并把当前标注、同一 PDF 的相关标注、显式 Profile note 和（重新分析时的）旧解释交给分析 provider。
 
@@ -11,7 +11,7 @@
 - 仓库目前没有发布到 Community Plugins，也没有提供 release ZIP；从源码安装请按下面的手动安装步骤操作。
 - 设置页提供 MiniMax Token Plan、DeepSeek API 和自定义服务，可在 Anthropic Messages 与 OpenAI Chat Completions 间切换。
 - 工作台的 `Conclusion` 标题右侧提供编辑和重新生成图标，悬停时显示操作名称。
-- 左键点击 PDF 上的批注可选 **Add to conclusion**，把随手记下的想法追加到该条 Conclusion 末尾的 `appendix`。重新生成 Conclusion 时会保留这些内容。
+- 左键点击 PDF 上的批注，会在右侧定位到对应批注并展开 Conclusion。右键打开批注菜单，可选择 **Add to conclusion**，把随手记下的想法追加到该条 Conclusion 末尾的 `appendix`。重新生成 Conclusion 时会保留这些内容。
 - 从同一个菜单选 **Chat with this** 可以连续追问。聊天会使用该页文字、当前批注与可用的框选图、最新 Conclusion、同一 PDF 的相关批注和对话上下文，回答格式跟随提问。Profile note 用于生成 Conclusion。每轮回答都可以连同问题一起保存到 `appendix`。
 
 ## 安装
@@ -59,12 +59,12 @@ Copy-Item dist/main.js, dist/manifest.json, dist/styles.css $plugin -Force
 1. 打开目标 Vault。
 2. 进入 **Settings → Community plugins**。
 3. 关闭 **Restricted mode**（如果该 Vault 仍处于受限模式）。
-4. 在已安装插件列表中启用 **PDF Contextual Annotation Agent**。
+4. 在已安装插件列表中启用 **PDF Read Copilot**。
 5. 如果插件列表没有立即刷新，重新加载 Obsidian 或关闭后再次打开 Vault。
 
 ## 首次配置
 
-进入 **Settings → Community plugins → PDF Contextual Annotation Agent**，建议先完成以下配置：
+进入 **Settings → PDF Read Copilot**，建议先完成以下配置：
 
 | 设置 | 默认值 | 用途 |
 | --- | --- | --- |
@@ -93,16 +93,28 @@ Copy-Item dist/main.js, dist/manifest.json, dist/styles.css $plugin -Force
 
 ## 使用方法
 
-### 1. 打开 PDF 工作台
+### 1. 在 ReadCopilot 中打开文档
 
 任选一种方式：
 
-- 在文件列表中右键一个 `.pdf` 文件，选择 **Open in PDF research workbench**。
-- 打开命令面板，运行 **Open PDF research workbench**。
+- 点击左侧工具栏 **ReadCopilot: Open document**，按名称或路径搜索文档。
+- 在文件列表中右键文档，选择 **Open in ReadCopilot**。
+- 运行命令面板中的 **PDF Read Copilot: Open document**，将当前文档在 ReadCopilot 中打开。如果当前没有可读文档，会显示文件选择器。
 
-通过文件菜单打开时会自动载入该 PDF。仅运行命令时会打开空的工作台，之后可通过文件菜单重新打开 PDF。
+在 **Settings → PDF Read Copilot** 打开 **Open PDFs on single click** 后，可直接单击文件列表中的 PDF。该设置默认关闭，插件启用时会提示设置入口。
 
-工作台默认适宽显示。工具栏的缩放按钮以适宽为 100%，点击 **Fit width** 可恢复适宽，点击手形按钮后可拖动页面。
+支持 PDF、Markdown、TXT、HTML/HTM 和 Word（DOC/DOCX）。单击 Markdown 仍进入 Obsidian 原生笔记视图，也可以选择在 ReadCopilot 中以阅读模式打开，直接选中文本划线。TXT、HTML 和 Word 文档可从文件列表打开。
+
+- **Markdown 和 TXT** 使用 Obsidian 主题显示。Markdown 保留标题、列表、代码块和表格，TXT 保留换行。
+- **HTML** 以静态阅读视图显示标题、表格和图片，支持内嵌位图和库内相对路径图片。页面脚本、外部样式和远程图片停用。
+- **DOC/DOCX** 需要 Windows 桌面版 Obsidian 和本机 Microsoft Word。ReadCopilot 在本机生成临时 PDF 预览，保留 Word 的分页、表格和图片布局。
+- **划线和高亮** 支持所有格式。PDF 和 Word 预览还支持框选截图。
+
+工作台默认适宽显示。按住 `Ctrl` 滚动鼠标滚轮，可围绕光标位置放大或缩小 PDF。工具栏的缩放按钮以适宽为 100%，点击 **Fit width** 可恢复适宽，点击手形按钮后可拖动页面。
+
+在桌面版点击工具栏的导出图标并选择目录，即可导出当前 PDF 的完整阅读笔记。导出完成后会自动打开结果文件夹并定位到 `reading-notes.md`。笔记按页码和位置排列摘录、框选截图及对应的 Conclusion，包含追加笔记。分享时请一起保留同目录下的 `captures/`（若有框选截图）。
+
+在 PDF 工作台中，`U` 选择下划线，`H` 选择高亮，`1`–`5` 依次选择琥珀、珊瑚、绿、蓝、紫，`Ctrl+-` 缩小，`Ctrl++`（也可按 `Ctrl+=`）放大，`D` 切换拖动，`T` 切换批注栏，`R` 切换框选。可在 **Settings → PDF Read Copilot → Hotkeys** 选中对应输入框并按下新的组合键，或点 **Reset** 恢复该项默认值。工具栏悬停提示会显示当前快捷键。
 
 ### 2. 创建文字标注
 

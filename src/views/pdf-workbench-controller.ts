@@ -22,6 +22,7 @@ export interface WorkbenchAnnotationViewModel {
   readonly rects: AnnotationMetadata["source"]["rects"];
   readonly type: AnnotationMetadata["source"]["type"];
   readonly selectedText?: string;
+  readonly textAnchor?: AnnotationSource["textAnchor"];
   readonly textMark?: TextMark;
   readonly colorOverride?: string;
   readonly annotationCreatedAt: string;
@@ -97,6 +98,7 @@ export class PdfWorkbenchController {
       page: normalized.page,
       rects: normalized.rects,
       selectedText: normalized.selectedText,
+      ...(normalized.textAnchor ? { textAnchor: normalized.textAnchor } : {}),
       imageFingerprint: normalized.type === "region" ? await createImageFingerprint(normalized.imageFingerprintSeed ?? normalized.imagePng) : undefined,
       type: normalized.type
     };
@@ -256,6 +258,7 @@ export class PdfWorkbenchController {
       rects: metadata.source.rects,
       type: metadata.source.type,
       selectedText: metadata.source.selectedText,
+      ...(metadata.source.textAnchor ? { textAnchor: metadata.source.textAnchor } : {}),
       textMark: metadata.textMark ? normalizeTextMark(metadata.textMark) : undefined,
       colorOverride: metadata.colorOverride ? normalizeTextMark({ color: metadata.colorOverride }).color : undefined,
       annotationCreatedAt: metadata.annotationCreatedAt,
@@ -298,5 +301,7 @@ export function applyStrictFreshnessDepth(annotations: readonly WorkbenchAnnotat
 function annotationMarkdown(source: AnnotationSource, createdAt: string): string {
   const heading = source.type === "text" ? "Text annotation" : "Region annotation";
   const body = source.type === "text" ? source.selectedText : source.imageFingerprint;
-  return `# ${heading}\n\n- PDF: [[${source.pdfPath}]]\n- Page: ${source.page}\n- Created: ${createdAt}\n\n${body ?? ""}\n`;
+  const kind = /\.pdf$/i.test(source.pdfPath) ? "PDF" : "Document";
+  const location = source.textAnchor ? "" : `- Page: ${source.page}\n`;
+  return `# ${heading}\n\n- ${kind}: [[${source.pdfPath}]]\n${location}- Created: ${createdAt}\n\n${body ?? ""}\n`;
 }

@@ -1,5 +1,5 @@
 {
-  "name": "pdf-contextual-annotation-agent",
+  "name": "readcopilot",
   "version": "0.1.0",
   "description": "Obsidian plugin for durable contextual PDF annotations.",
   "main": "dist/main.js",

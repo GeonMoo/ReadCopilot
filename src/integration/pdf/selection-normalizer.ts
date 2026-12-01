@@ -19,6 +19,7 @@ export async function normalizePdfSelection(selection: PdfCaptureSelection, opti
       page: selection.page,
       type: "text",
       selectedText: selection.selectedText,
+      ...(selection.textAnchor ? { textAnchor: selection.textAnchor } : {}),
       rects: selection.rects.map((rect) => normalizeViewportRect(rect, transform)),
       imagePng
     };

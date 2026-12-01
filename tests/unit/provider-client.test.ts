@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { ProviderClient } from "../../src/analysis/provider/provider-client";
+import { searchPdfText } from "../../src/analysis/pdf-chat-search";
 import { createProviderConfig } from "../../src/analysis/provider/provider-config";
 import { DEFAULT_SETTINGS, normalizeSettings, selectProvider } from "../../src/settings/plugin-settings";
 
@@ -21,7 +22,8 @@ describe("provider client lifecycle", () => {
     expect(messagesRequest?.headers).toMatchObject({ "x-api-key": apiKey, "anthropic-version": "2023-06-01" });
     const messagesBody = JSON.parse(String(messagesRequest?.body));
     expect(messagesBody).toMatchObject({
-      model: request.model, max_tokens: 4096, system: expect.stringContaining("Reply in Chinese"), messages: [{ role: "user", content: expect.any(String) }]
+      model: request.model, max_tokens: provider === "deepseek" ? 393216 : 4096,
+      system: expect.stringContaining("Reply in Chinese"), messages: [{ role: "user", content: expect.any(String) }]
     });
     expect(JSON.parse(messagesBody.messages[0].content)).not.toHaveProperty("captureDescription");
 
@@ -38,12 +40,15 @@ describe("provider client lifecycle", () => {
     expect(fetchImpl).toHaveBeenCalledTimes(2);
     if (provider === "minimax-token-plan") {
       expect(chatBody.reasoning_split).toBe(true);
+      expect(chatBody).not.toHaveProperty("max_tokens");
+    } else {
+      expect(chatBody.max_tokens).toBe(393216);
     }
   });
 
   it.each(["anthropic", "openai"] as const)("passes screenshot evidence as text to the explanation with %s", async (apiFormat) => {
     const settings = selectProvider(DEFAULT_SETTINGS, "deepseek");
-    const config = createProviderConfig({ ...settings, provider: { ...settings.provider, apiFormat } });
+    const config = createProviderConfig({ ...settings, provider: { ...settings.provider, apiFormat, deepSeekMaxOutputTokens: 8192 } });
     const answer = (content: string) => Response.json(apiFormat === "anthropic"
       ? { content: [{ type: "text", text: content }] }
       : { choices: [{ message: { content } }] });
@@ -66,6 +71,7 @@ describe("provider client lifecycle", () => {
     const contents = (call: number) => body(call).messages.at(-1).content;
 
     await expect(client.analyze(request, signal)).resolves.toMatchObject({ markdown: explanation });
+    expect([body(0).max_tokens, body(1).max_tokens]).toEqual([8192, 8192]);
     expect(contents(0)).toEqual([{ type: "text", text: expect.stringContaining("concise evidence") }, image]);
     expect(JSON.parse(contents(1))).toEqual({
       analysisRunId: request.analysisRunId,
@@ -175,6 +181,91 @@ describe("provider client lifecycle", () => {
     await expect(client.analyze(request, new AbortController().signal)).rejects.toThrow("failed [REDACTED] [REDACTED]");
   });
 });
+
+describe("annotation chat", () => {
+  it("reports streamed text before completion and decodes split UTF-8 and SSE lines", async () => {
+    const encoder = new TextEncoder();
+    let body!: ReadableStreamDefaultController<Uint8Array>;
+    const stream = new ReadableStream<Uint8Array>({ start(controller) { body = controller; } });
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(new Response(stream, { headers: { "content-type": "text/event-stream" } }));
+    const onDelta = vi.fn();
+    const answer = chatClient(fetchImpl).chat(chatPayload(), new AbortController().signal, undefined, { onDelta });
+    const frame = encoder.encode('data: {"choices":[{"delta":{"content":"你好"}}]}\r\n\r\n');
+    const boundary = frame.findIndex((byte) => byte > 127) + 1;
+    body.enqueue(frame.slice(0, boundary));
+    body.enqueue(frame.slice(boundary, -1));
+    body.enqueue(frame.slice(-1));
+    await vi.waitFor(() => expect(onDelta).toHaveBeenCalledWith("你好"));
+    body.enqueue(encoder.encode('data: {"choices":[{"delta":{"content":"!"}}]}\n\ndata: [DONE]\n\n'));
+    body.close();
+    await expect(answer).resolves.toBe("你好!");
+    const request = JSON.parse(String(fetchImpl.mock.calls[0][1]?.body));
+    expect(request.stream).toBe(true);
+    expect(JSON.parse(request.messages[1].content)).not.toHaveProperty("pdfSearchResults");
+  });
+
+  it("does not retry or finalize an interrupted answer after displaying text", async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(new Response('data: {"choices":[{"delta":{"content":"partial"}}]}\n\n', {
+      headers: { "content-type": "text/event-stream" }
+    }));
+    const onDelta = vi.fn();
+    await expect(chatClient(fetchImpl).chat(chatPayload(), new AbortController().signal, undefined, { onDelta }))
+      .rejects.toThrow("ended before completion");
+    expect(onDelta).toHaveBeenCalledOnce();
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+
+  it("lets the model choose literal PDF queries and streams the final Anthropic answer with page evidence", async () => {
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ content: [{ type: "text", text: "SEARCH: valid tool-call (rate)\nSEARCH: valid tool-call (rate)" }] }))
+      .mockResolvedValueOnce(new Response([
+        'event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"hidden"}}',
+        'event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":"See page 14."}}',
+        'event: message_stop\ndata: {"type":"message_stop"}',
+        ""
+      ].join("\n\n"), { headers: { "content-type": "text/event-stream" } }));
+    const searchPdf = vi.fn((terms: readonly string[]) => searchPdfText([
+      { page: 2, text: "valid tool-call rate, without parentheses" },
+      { page: 14, text: "A VALID TOOL–\nCALL (RATE) measures tool use." }
+    ], terms));
+    const onDelta = vi.fn();
+    await expect(chatClient(fetchImpl, "anthropic").chat(chatPayload(), new AbortController().signal, undefined, { searchPdf, onDelta }))
+      .resolves.toBe("See page 14.");
+    expect(searchPdf).toHaveBeenCalledWith(["valid tool-call (rate)"]);
+    expect(onDelta.mock.calls).toEqual([["See page 14."]]);
+    const bodies = fetchImpl.mock.calls.map(([, init]) => JSON.parse(String(init?.body)));
+    expect(bodies[0].stream).toBeUndefined();
+    expect(bodies[1].stream).toBe(true);
+    expect(JSON.parse(bodies[1].messages[0].content).pdfSearchResults).toEqual([
+      { page: 14, excerpt: "A VALID TOOL-CALL (RATE) measures tool use." }
+    ]);
+  });
+
+  it("keeps chat working if the endpoint rejects streaming", async () => {
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(null, { status: 400 }))
+      .mockResolvedValueOnce(Response.json({ choices: [{ message: { content: "Buffered answer" } }] }));
+    await expect(chatClient(fetchImpl).chat(chatPayload(), new AbortController().signal, undefined, { onDelta: vi.fn() }))
+      .resolves.toBe("Buffered answer");
+    expect(JSON.parse(String(fetchImpl.mock.calls[1][1]?.body)).stream).toBeUndefined();
+  });
+});
+
+function chatClient(fetchImpl: typeof fetch, apiFormat: "openai" | "anthropic" = "openai") {
+  return new ProviderClient({
+    config: createProviderConfig({
+      ...DEFAULT_SETTINGS,
+      provider: { ...DEFAULT_SETTINGS.provider, endpoint: "https://provider.invalid", apiFormat, maxRetries: 1, backoffMs: 0 }
+    }),
+    apiKey: null,
+    fetchImpl
+  });
+}
+
+function chatPayload() {
+  const { currentAnnotation, samePdfAnnotations } = minimalRequest().payload;
+  return { currentAnnotation, samePdfAnnotations, conclusion: "", pageText: "", question: "What does this mean?", history: [] };
+}
 
 function minimalRequest() {
   return {
