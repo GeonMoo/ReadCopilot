@@ -13,6 +13,7 @@ import { analysisArtifactDirectory, annotationDirectory, joinVaultPath } from ".
 import type { VaultFileSystem } from "../storage/write-plan";
 import type { PdfCaptureSelection, PdfSurfaceAdapter } from "../integration/pdf/pdf-surface-adapter";
 import type { PdfContextualAnnotationSettings } from "../settings/plugin-settings";
+import type { ReadingTrail, TrailStart } from "../storage/reading-trail";
 
 export type WorkbenchStatus = "idle" | "capturing" | "queued" | "analyzing" | "complete" | "error";
 
@@ -45,9 +46,11 @@ export interface PdfWorkbenchControllerOptions {
   readonly fs: VaultFileSystem;
   readonly settings: PdfContextualAnnotationSettings;
   readonly surface: PdfSurfaceAdapter;
-  readonly processQueued?: (annotationId?: string) => Promise<readonly AnalysisRunOutcome[]>;
+  readonly processQueued?: (annotationId?: string, trailStart?: TrailStart) => Promise<readonly AnalysisRunOutcome[]>;
   readonly now?: () => string;
   readonly onStateChange?: (state: PdfWorkbenchState) => void;
+  readonly onAnnotationsChanged?: () => void;
+  readonly readingTrail?: ReadingTrail;
 }
 
 export class PdfWorkbenchController {
@@ -112,7 +115,9 @@ export class PdfWorkbenchController {
       annotationMarkdown: annotationMarkdown(source, createdAt),
       capturePng: normalized.imagePng
     });
+    this.options.onAnnotationsChanged?.();
 
+    await this.options.readingTrail?.mark(record.annotationId, record.source);
     this.update({ pdfHash: source.pdfHash, activeAnnotationId: record.annotationId, status: "queued" });
     await this.queue.enqueue(record, this.now());
     await this.refresh();
@@ -127,34 +132,22 @@ export class PdfWorkbenchController {
 
   async reanalyze(annotationId: string): Promise<void> {
     const metadata = await this.readMetadata(annotationId);
+    const trailStart = await this.options.readingTrail?.reread(annotationId, metadata.source);
     this.update({ activeAnnotationId: annotationId, pdfHash: metadata.source.pdfHash, status: "queued", error: undefined });
-    await this.queue.enqueue(metadata, this.now());
+    await this.queue.enqueue(metadata, this.now(), trailStart?.id);
     this.update({ status: "analyzing" });
     if (this.options.processQueued) {
-      await this.options.processQueued(annotationId);
+      await this.options.processQueued(annotationId, trailStart);
     }
     await this.refresh(annotationId);
   }
 
-  async saveConclusion(annotationId: string, originalMarkdown: string, markdown: string): Promise<void> {
-    if (!markdown.trim()) {
-      throw new Error("Conclusion cannot be empty.");
-    }
-    const { fs, settings } = this.options;
-    await this.queue.withAnnotationMutation(annotationId, async () => {
-      const metadata = await this.readMetadata(annotationId);
-      const path = joinVaultPath(analysisArtifactDirectory(settings.annotationsRoot, metadata.source.pdfHash, annotationId), "analysis.md");
-      await fs.processText(path, (current) => {
-        if (current !== originalMarkdown) {
-          throw new Error("Conclusion changed. Reopen the editor to edit the latest version.");
-        }
-        return markdown;
-      });
-    });
-    await this.refresh();
+  async retryQueuedAnalysis(annotationId: string): Promise<void> {
+    await this.options.processQueued?.(annotationId);
+    await this.refresh(annotationId);
   }
 
-  async appendToConclusion(annotationId: string, entry: string): Promise<void> {
+  async appendToConclusion(annotationId: string, entry: string, chatId?: string): Promise<void> {
     if (!entry.trim()) throw new Error("Appendix entry cannot be empty.");
     const { fs, settings } = this.options;
     await this.queue.withAnnotationMutation(annotationId, async () => {
@@ -163,10 +156,10 @@ export class PdfWorkbenchController {
       await reconcileAnalysisBundle(fs, directory);
       const path = joinVaultPath(directory, "analysis.md");
       if (await fs.exists(path)) {
-        await fs.processText(path, (current) => appendConclusionEntry(current, entry));
+        await fs.processText(path, (current) => appendConclusionEntry(current, entry, chatId));
       } else {
         if (!(await fs.exists(directory))) await fs.mkdir(directory);
-        await fs.writeText(path, appendConclusionEntry("", entry));
+        await fs.writeText(path, appendConclusionEntry("", entry, chatId));
       }
     });
     await this.refresh();
@@ -179,12 +172,14 @@ export class PdfWorkbenchController {
   }
 
   async setAnnotationColor(annotationId: string, color: string): Promise<void> {
-    await this.store.setAnnotationColor(annotationId, color);
+    const metadata = await this.store.setAnnotationColor(annotationId, color);
+    await this.options.readingTrail?.mark(annotationId, metadata.source);
     await this.refresh();
   }
 
   async deleteAnnotation(annotationId: string): Promise<void> {
     await this.store.deleteAnnotation(annotationId);
+    this.options.onAnnotationsChanged?.();
     await this.refresh();
   }
 

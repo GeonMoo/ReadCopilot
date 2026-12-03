@@ -2,8 +2,10 @@ export interface ContextDecision {
   readonly annotationId: string;
   readonly reason: string;
   readonly relevance: number;
-  readonly stage?: "current" | "initial" | "supplemental" | "profile";
+  readonly stage?: "current" | "initial" | "supplemental" | "profile" | "trail";
   readonly page?: number;
+  readonly paragraph?: number;
+  readonly textOffset?: number;
   readonly path?: string;
   readonly excerpt?: string;
   readonly historicalExcerpt?: string;

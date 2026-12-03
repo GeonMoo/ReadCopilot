@@ -6,8 +6,9 @@ import type { VaultFileSystem } from "../storage/write-plan";
 import { reconcileAnalysisBundle } from "./analysis-writer";
 import { ContextSelector } from "./context-selector";
 import { ProviderClient } from "./provider/provider-client";
-import { createProviderConfig, supportsVision } from "./provider/provider-config";
+import { acceptsCapture, createProviderConfig } from "./provider/provider-config";
 import type { AnnotationChatTurn, PdfChatSearchHit } from "./provider/analysis-provider";
+import { annotationTrailSource, type ReadingTrail, type TrailSource } from "../storage/reading-trail";
 
 export interface AnnotationChatInput {
   readonly annotationId: string;
@@ -16,6 +17,7 @@ export interface AnnotationChatInput {
   readonly question: string;
   readonly history: readonly AnnotationChatTurn[];
   readonly searchPdf?: (terms: readonly string[]) => readonly PdfChatSearchHit[];
+  readonly trail?: { readonly store: ReadingTrail; readonly source: TrailSource; readonly use: boolean };
 }
 
 export async function askAboutAnnotation(
@@ -26,13 +28,17 @@ export async function askAboutAnnotation(
   const question = input.question.trim();
   if (!question) throw new Error("Enter a question.");
   signal.throwIfAborted();
+  const { trail } = input;
+  const trailStart = await trail?.store.question(trail.source, question);
   const { annotationsRoot } = settings;
   const { payload } = await new ContextSelector(fs, annotationsRoot).select({
-    annotationId, pdfHash, question, contextBudget: settings.contextBudget
+    annotationId, pdfHash, question, contextBudget: settings.contextBudget,
+    readingTrail: trail?.use ? trailStart?.prior : undefined
   });
   const { currentAnnotation, samePdfAnnotations } = payload;
   const { metadata } = currentAnnotation;
   const config = createProviderConfig(settings);
+  const useImage = acceptsCapture(config);
   const region = metadata.source.type === "region";
   const { conclusion, captureEvidence, capture } = await new AnalysisQueue(fs, annotationsRoot).withAnnotationMutation(annotationId, async () => {
     const directory = analysisArtifactDirectory(annotationsRoot, pdfHash, annotationId);
@@ -40,20 +46,35 @@ export async function askAboutAnnotation(
     const markdown = joinVaultPath(directory, "analysis.md");
     const manifestPath = joinVaultPath(directory, "context-manifest.json");
     let captureEvidence: string | undefined;
-    if (region && !supportsVision(config) && await fs.exists(manifestPath)) {
+    if (region && !useImage && await fs.exists(manifestPath)) {
       const manifest: ContextManifest = JSON.parse(await fs.readText(manifestPath));
       captureEvidence = manifest.selected.find((item) => item.annotationId === annotationId && item.stage === "current")?.excerpt;
     }
     return {
       conclusion: await fs.exists(markdown) ? await fs.readText(markdown) : "",
       captureEvidence,
-      capture: region && supportsVision(config) ? await fs.readBinary(metadata.artifact.capture) : undefined
+      capture: region && useImage ? await fs.readBinary(metadata.artifact.capture) : undefined
     };
   });
   signal.throwIfAborted();
-  const apiKey = await secrets.getProviderApiKey(config.providerId);
-  return new ProviderClient({ config, apiKey }).chat(
-    { currentAnnotation, samePdfAnnotations, conclusion, pageText, captureEvidence, question, history },
-    signal, capture?.byteLength ? capture : undefined, { onDelta, searchPdf: input.searchPdf }
+  const apiKey = config.harness ? null : await secrets.getProviderApiKey(config.providerId);
+  signal.throwIfAborted();
+  let searchHits: readonly PdfChatSearchHit[] = [];
+  const search = input.searchPdf;
+  const answer = await new ProviderClient({ config, apiKey }).chat(
+    { currentAnnotation, samePdfAnnotations, conclusion, pageText, captureEvidence, question, history, readingTrail: payload.readingTrail },
+    signal, capture?.byteLength ? capture : undefined,
+    { onDelta, searchPdf: search ? (terms) => { searchHits = search(terms); return searchHits; } : undefined }
   );
+  signal.throwIfAborted();
+  if (trail && trailStart) {
+    const sources = [
+      trail.source,
+      ...samePdfAnnotations.map(({ metadata }) => annotationTrailSource(metadata.source)),
+      ...searchHits.map(({ page }) => ({ document: trail.source.document, ...(trail.source.page ? { page } : {}) })),
+      ...(payload.readingTrail ?? []).map(({ source }) => source)
+    ];
+    await trail.store.answer(trailStart.id, answer, [...new Map(sources.map((source) => [JSON.stringify(source), source])).values()]);
+  }
+  return answer;
 }

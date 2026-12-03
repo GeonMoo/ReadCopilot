@@ -30,7 +30,7 @@ export class AnalysisQueue {
     return this.withAnnotationMutation(metadata.annotationId, async () => this.recordPersistedUnlocked(metadata, createdAt));
   }
 
-  async enqueue(metadata: AnnotationMetadata, runCreatedAt: string): Promise<EnqueueResult> {
+  async enqueue(metadata: AnnotationMetadata, runCreatedAt: string, readingTrailId?: string): Promise<EnqueueResult> {
     return this.withAnnotationMutation(metadata.annotationId, async () => {
       await this.recordPersistedUnlocked(metadata, runCreatedAt);
       const existing = await this.requireUnlocked(metadata.annotationId);
@@ -43,6 +43,7 @@ export class AnalysisQueue {
         status: "QUEUED",
         analysisRunId,
         analysisRunCreatedAt: runCreatedAt,
+        readingTrailId,
         lease: undefined,
         analysisCreatedAt: undefined,
         analysisError: undefined,

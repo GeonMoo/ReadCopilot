@@ -1,10 +1,10 @@
-import { App, Notice, PluginSettingTab, Setting } from "obsidian";
+import { App, Notice, Platform, PluginSettingTab, Setting } from "obsidian";
 import { ProviderClient } from "../analysis/provider/provider-client";
 import { createProviderConfig, supportsVision } from "../analysis/provider/provider-config";
 import type PdfContextualAnnotationPlugin from "../main";
 import { PDF_WORKBENCH_VIEW_TYPE } from "../integration/pdf/pdf-surface-adapter";
 import { notifyWorkbenchFailure, PdfWorkbenchView } from "../views/pdf-workbench-view";
-import { DEEPSEEK_MAX_OUTPUT_TOKENS, deleteProviderProfile, normalizeContextBudget, normalizeProvider, PROVIDER_NAMES, providerChoice, rememberProvider, selectProvider, type ProviderChoice, type ProviderSettings } from "./plugin-settings";
+import { DEEPSEEK_MAX_OUTPUT_TOKENS, deleteProviderProfile, HARNESS_NAMES, normalizeContextBudget, normalizeProvider, PROVIDER_NAMES, providerChoice, rememberProvider, selectProvider, type HarnessSettings, type ProviderChoice, type ProviderSettings } from "./plugin-settings";
 import { WORKBENCH_ACTIONS, WORKBENCH_HOTKEYS, workbenchHotkeyFromEvent } from "./workbench-hotkeys";
 
 export class PdfContextualAnnotationSettingTab extends PluginSettingTab {
@@ -44,8 +44,93 @@ export class PdfContextualAnnotationSettingTab extends PluginSettingTab {
           await this.plugin.persistSettings();
         }));
 
-    this.displayProviderSettings();
+    const { analysisMode } = this.plugin.settings;
+    new Setting(containerEl)
+      .setName("Analysis mode")
+      .setDesc("Choose how PDF annotation conclusions and Chat with this are generated. Harness requires Obsidian Desktop.")
+      .addDropdown((dropdown) => dropdown.addOptions({ api: "API", harness: "Harness" })
+        .setValue(analysisMode).onChange((value) => {
+          this.plugin.settings = { ...this.plugin.settings, analysisMode: value === "harness" ? "harness" : "api" };
+          void this.plugin.persistSettings().catch(notifyWorkbenchFailure);
+          this.display();
+        }));
+    if (analysisMode === "api") this.displayProviderSettings();
+    else this.displayHarnessSettings();
+    this.displayContextSettings();
+    new Setting(containerEl)
+      .setName("Search full document by default")
+      .setDesc("Preselect full-document search when opening Chat with this.")
+      .addToggle((toggle) => toggle.setValue(this.plugin.settings.searchFullDocumentByDefault).onChange((value) => {
+        this.plugin.settings = { ...this.plugin.settings, searchFullDocumentByDefault: value };
+        void this.plugin.persistSettings().catch(notifyWorkbenchFailure);
+      }));
+    new Setting(containerEl).setName("Reading trail").setHeading();
+    new Setting(containerEl)
+      .setName("Use reading trail")
+      .setDesc("Use relevant recent interactions in chat and reread explanations. The trail is still saved locally when this is off.")
+      .addToggle((toggle) => toggle.setValue(this.plugin.settings.useReadingTrail).onChange((value) => {
+        this.plugin.settings = { ...this.plugin.settings, useReadingTrail: value };
+        void this.plugin.persistSettings().catch(notifyWorkbenchFailure);
+      }));
+    addTokenSetting(containerEl, "Recent interaction limit",
+      "Number of interactions kept in this vault and considered for context. Lowering the limit discards older interactions.",
+      this.plugin.settings.readingTrailLimit, "20", (value) => {
+        if (value === undefined || !Number.isSafeInteger(value) || value < 1) throw new Error("Enter a positive whole number.");
+        void this.plugin.setReadingTrailLimit(value).catch(notifyWorkbenchFailure);
+      });
     this.displayHotkeySettings();
+  }
+
+  private displayHarnessSettings(): void {
+    const { containerEl, plugin } = this;
+    if (!Platform.isDesktop) {
+      new Setting(containerEl).setName("Harness").setDesc("Select API to generate conclusions and use chat on mobile.");
+      return;
+    }
+    const { kind, executable, model, useImages } = plugin.settings.harness;
+    const updateHarness = (patch: Partial<HarnessSettings>) => {
+      plugin.settings = { ...plugin.settings, harness: { ...plugin.settings.harness, ...patch } };
+      void plugin.persistSettings().catch(notifyWorkbenchFailure);
+    };
+    new Setting(containerEl).setName("Harness")
+      .setDesc(kind === "codex"
+        ? "Run codex login first, or start Obsidian with CODEX_API_KEY in its environment."
+        : "Run claude auth login first, or start Obsidian with ANTHROPIC_API_KEY in its environment.")
+      .addDropdown((dropdown) => dropdown.addOptions(HARNESS_NAMES).setValue(kind).onChange((value) => {
+        updateHarness({ kind: value === "claude" ? "claude" : "codex", executable: "", model: "" });
+        this.display();
+      }));
+    new Setting(containerEl).setName("Executable path")
+      .setDesc("Leave blank to use the CLI on PATH. If needed, enter its absolute path to the executable (.exe on Windows).")
+      .addText((text) => {
+        text.setValue(executable).setPlaceholder("Find on PATH");
+        text.inputEl.addEventListener("change", () => updateHarness({ executable: text.getValue().trim() }));
+      });
+    new Setting(containerEl).setName("Model")
+      .setDesc("Leave blank to use the CLI default.")
+      .addText((text) => {
+        text.setValue(model).setPlaceholder("CLI default");
+        text.inputEl.addEventListener("change", () => updateHarness({ model: text.getValue().trim() }));
+      });
+    new Setting(containerEl).setName("Send region captures")
+      .setDesc("Send the cropped image for region annotations. Turn this off when the CLI model accepts text only.")
+      .addToggle((toggle) => toggle.setValue(useImages).onChange((value) => updateHarness({ useImages: value })));
+  }
+
+  private displayContextSettings(): void {
+    const { containerEl, plugin } = this;
+    const { contextBudget } = plugin.settings;
+    const updateContextBudget = (patch: Partial<typeof contextBudget>) => {
+      const budget = normalizeContextBudget({ ...plugin.settings.contextBudget, ...patch });
+      plugin.settings = { ...plugin.settings, contextBudget: budget };
+      void plugin.persistSettings().catch(notifyWorkbenchFailure);
+    };
+    addTokenSetting(containerEl, "Minimum context tokens",
+      "Target size for related annotations from the same PDF, in estimated tokens. Weaker matches can help reach this target.",
+      contextBudget.minimumTokens, "0", (value) => updateContextBudget({ minimumTokens: value ?? 0 }));
+    addTokenSetting(containerEl, "Maximum context tokens",
+      "Budget for related annotations and reading trail context, in estimated tokens. Leave blank for no limit. Enter 0 to skip both.",
+      contextBudget.maximumTokens, "No limit", (value) => updateContextBudget({ maximumTokens: value }));
   }
 
   private displayHotkeySettings(): void {
@@ -247,19 +332,6 @@ export class PdfContextualAnnotationSettingTab extends PluginSettingTab {
           updateProvider({ deepSeekMaxOutputTokens: value });
         });
     }
-
-    const { contextBudget } = plugin.settings;
-    const updateContextBudget = (patch: Partial<typeof contextBudget>) => {
-      const budget = normalizeContextBudget({ ...plugin.settings.contextBudget, ...patch });
-      plugin.settings = { ...plugin.settings, contextBudget: budget };
-      void plugin.persistSettings().catch(reportError);
-    };
-    addTokenSetting(containerEl, "Minimum context tokens",
-      "Target size for related annotations from the same PDF, in estimated tokens. Weaker matches can help reach this target.",
-      contextBudget.minimumTokens, "0", (value) => updateContextBudget({ minimumTokens: value ?? 0 }));
-    addTokenSetting(containerEl, "Maximum context tokens",
-      "Budget for related annotations from the same PDF, in estimated tokens. Leave blank for no token limit. Enter 0 to skip related annotations.",
-      contextBudget.maximumTokens, "No limit", (value) => updateContextBudget({ maximumTokens: value }));
 
     const credential = new Setting(containerEl)
       .setName("Provider API key")

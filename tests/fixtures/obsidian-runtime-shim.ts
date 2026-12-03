@@ -1,5 +1,13 @@
+import { StateField } from "@codemirror/state";
+
+export const editorLivePreviewField = StateField.define({ create: () => true, update: (value) => value });
+
 export function arrayBufferToBase64(buffer: ArrayBuffer): string {
   return Buffer.from(buffer).toString("base64");
+}
+
+export function normalizePath(path: string): string {
+  return path.replace(/\\/g, "/").replace(/\/+/g, "/").replace(/^\/|\/$/g, "");
 }
 
 export class Plugin {
@@ -21,6 +29,9 @@ export class Plugin {
   }
 
   registerExtensions(_extensions: string[], _type: string): void {}
+
+  registerEditorExtension(_extension: unknown): void {}
+  registerMarkdownCodeBlockProcessor(_language: string, _processor: unknown): void {}
 
   registerHoverLinkSource(_id: string, _info: unknown): void {
     return;

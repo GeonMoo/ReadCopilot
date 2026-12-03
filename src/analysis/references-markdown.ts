@@ -1,7 +1,7 @@
 import type { ContextDecision, ContextManifest } from "../domain/context-manifest";
 
 const stages = {
-  current: "当前标注", initial: "起始筛选", supplemental: "补充检索", profile: "阅读者 Profile"
+  current: "当前标注", initial: "起始筛选", supplemental: "补充检索", profile: "阅读者 Profile", trail: "阅读轨迹"
 };
 
 export function referencesMarkdown(manifest: ContextManifest): string {
@@ -15,7 +15,10 @@ export function referencesMarkdown(manifest: ContextManifest): string {
 }
 
 function formatDecision(item: ContextDecision): string {
-  const title = (item.page === undefined ? "" : "p. " + item.page + " · ") + plainText(item.annotationId);
+  const location = item.page !== undefined ? "p. " + item.page + " · "
+    : item.paragraph !== undefined ? "第 " + item.paragraph + " 段 · "
+      : item.textOffset !== undefined ? "字符位置 " + item.textOffset + " · " : "";
+  const title = location + plainText(item.stage === "trail" && item.path ? item.path : item.annotationId);
   const path = item.path;
   const source = path && !/[\[\]|#^]/.test(path) ? "[[" + path + "|" + title + "]]" : title;
   const stage = item.stage ? stages[item.stage] + " · " : "";

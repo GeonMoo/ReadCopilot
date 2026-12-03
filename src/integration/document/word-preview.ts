@@ -57,7 +57,8 @@ try {
   $word.Options.UpdateLinksAtPrint = $false
   $word.Options.UpdateFieldsAtPrint = $false
   $source = $word.Documents.Open($env:READCOPILOT_WORD_SOURCE, $false, $true, $false)
-  $source.ExportAsFixedFormat($env:READCOPILOT_WORD_PREVIEW, 17)
+  # Include the document properties alongside the rendered pages.
+  $source.ExportAsFixedFormat($env:READCOPILOT_WORD_PREVIEW, 17, $false, 0, 0, 1, 1, 0, $true)
 } finally {
   try { if ($source) { $source.Close([ref]0) } } finally {
     $word.AutomationSecurity = $security

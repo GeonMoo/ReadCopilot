@@ -1,5 +1,6 @@
 import type { AnalysisRunId } from "../../domain/analysis-run";
 import type { AnnotationMetadata } from "../../domain/annotation";
+import type { TrailEvidence } from "../../storage/reading-trail";
 
 export const SEARCH_LIMIT = 2;
 
@@ -24,6 +25,7 @@ export interface AnalysisProviderPayload {
   readonly currentAnnotation: AnalysisContextAnnotation;
   readonly samePdfAnnotations: readonly AnalysisContextAnnotation[];
   readonly profileNote: AnalysisProviderProfileNote;
+  readonly readingTrail?: readonly TrailEvidence[];
 }
 
 export interface AnnotationChatTurn {
@@ -36,7 +38,7 @@ export interface PdfChatSearchHit {
   readonly excerpt: string;
 }
 
-export interface AnnotationChatPayload extends Pick<AnalysisProviderPayload, "currentAnnotation" | "samePdfAnnotations"> {
+export interface AnnotationChatPayload extends Pick<AnalysisProviderPayload, "currentAnnotation" | "samePdfAnnotations" | "readingTrail"> {
   readonly conclusion: string;
   readonly pageText: string;
   readonly captureEvidence?: string;

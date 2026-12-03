@@ -11,13 +11,19 @@ describe("plugin settings", () => {
       saveData: async (settings: unknown) => { data = JSON.parse(JSON.stringify(settings)); }
     } as Plugin;
     const settings = await loadSettings(plugin);
+    expect(settings.analysisMode).toBe("api");
+    expect(settings.harness).toEqual(DEFAULT_SETTINGS.harness);
     expect(settings.openPdfFromFileExplorer).toBe(false);
+    expect(settings.searchFullDocumentByDefault).toBe(false);
     expect(settings.contextBudget.minimumTokens).toBe(0);
     expect(settings.contextBudget.maximumTokens).toBeUndefined();
     expect(settings.provider.deepSeekMaxOutputTokens).toBeUndefined();
     const configured = {
       ...settings,
       openPdfFromFileExplorer: true,
+      searchFullDocumentByDefault: true,
+      analysisMode: "harness" as const,
+      harness: { ...settings.harness, kind: "claude" as const, model: "sonnet", useImages: false },
       provider: { ...settings.provider, deepSeekMaxOutputTokens: 8192 },
       contextBudget: { minimumTokens: 300, maximumTokens: 900 }
     };
@@ -48,10 +54,16 @@ describe("plugin settings", () => {
       saveData: async (settings: unknown) => { data = JSON.parse(JSON.stringify(settings)); }
     } as Plugin;
     const settings = await loadSettings(plugin);
-    expect(settings.hotkeys).toMatchObject({ region: "R", underline: "Alt+U", sidebar: "T", zoomIn: "Ctrl++" });
+    expect(settings.hotkeys).toMatchObject({ region: "R", underline: "Alt+U", sidebar: "T", zoomIn: "Ctrl++", cursor: "C" });
 
     await saveSettings(plugin, { ...settings, hotkeys: { ...settings.hotkeys, sidebar: "Shift+T" } });
     expect((await loadSettings(plugin)).hotkeys).toEqual({ ...DEFAULT_SETTINGS.hotkeys, underline: "Alt+U", sidebar: "Shift+T" });
+  });
+
+  it("preserves custom bindings when an older configuration already uses C", async () => {
+    const plugin = { loadData: async () => ({ hotkeys: { pan: "C", underline: "Alt+U" } }) } as Plugin;
+    const settings = await loadSettings(plugin);
+    expect(settings.hotkeys).toMatchObject({ pan: "C", underline: "Alt+U", cursor: "Shift+C" });
   });
 
   it("matches both plus and equals for Ctrl++ and respects modifier and composition state", () => {

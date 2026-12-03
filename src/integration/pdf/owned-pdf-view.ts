@@ -16,6 +16,7 @@ interface PdfJsViewport {
 
 interface PdfJsTextItem {
   readonly str: string;
+  readonly hasEOL?: boolean;
   readonly width?: number;
   readonly height?: number;
   readonly transform?: readonly number[];
@@ -31,6 +32,10 @@ interface PdfJsPage {
 interface PdfJsDocument {
   readonly numPages: number;
   getPage(pageNumber: number): Promise<PdfJsPage>;
+  getMetadata?(): Promise<{
+    readonly info: Readonly<Record<string, unknown>>;
+    readonly metadata: { get(key: string): unknown } | null;
+  }>;
 }
 
 interface PdfJsLoadingTask {
@@ -92,6 +97,10 @@ export class OwnedPdfSurfaceAdapter implements PdfSurfaceAdapter {
 
   getCurrentSource(): PdfDocumentSource | null {
     return this.source;
+  }
+
+  updateSourcePath(path: string): void {
+    if (this.source) this.source = { ...this.source, path };
   }
 
   async mount(container: HTMLElement, source: PdfDocumentSource): Promise<readonly PdfPageDescriptor[]> {
@@ -438,7 +447,7 @@ function nearlyEqual(a: number, b: number): boolean {
   return Number.isFinite(a) && Math.abs(a - b) < 0.5;
 }
 
-async function loadObsidianPdfJs(): Promise<PdfJsLibrary> {
+export async function loadObsidianPdfJs(): Promise<PdfJsLibrary> {
   return loadPdfJs() as Promise<PdfJsLibrary>;
 }
 

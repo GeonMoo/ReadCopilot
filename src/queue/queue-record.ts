@@ -17,6 +17,7 @@ export interface AnalysisQueueRecord {
   readonly status: QueueStatus;
   readonly analysisRunId?: AnalysisRunId;
   readonly analysisRunCreatedAt?: string;
+  readonly readingTrailId?: string;
   readonly lease?: AnalysisLease;
   readonly analysisCreatedAt?: string;
   readonly analysisError?: string;

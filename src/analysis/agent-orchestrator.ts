@@ -6,9 +6,10 @@ import { annotationDirectory, joinVaultPath } from "../storage/vault-paths";
 import { AnalysisArtifactWriter } from "./analysis-writer";
 import { ContextSelector, type ContextSelection } from "./context-selector";
 import { SEARCH_LIMIT, type AnalysisProvider } from "./provider/analysis-provider";
-import { createProviderConfig, supportsVision } from "./provider/provider-config";
+import { acceptsCapture, createProviderConfig } from "./provider/provider-config";
 import { ProviderClient } from "./provider/provider-client";
 import { redactString } from "./provider/redaction";
+import type { ReadingTrail, TrailStart } from "../storage/reading-trail";
 
 export interface AnalysisOrchestratorOptions {
   readonly fs: VaultFileSystem;
@@ -19,6 +20,8 @@ export interface AnalysisOrchestratorOptions {
   readonly provider?: AnalysisProvider;
   readonly now?: () => string;
   readonly onAnalysisChange?: (record: AnalysisQueueRecord, running: boolean) => void;
+  readonly readingTrail?: ReadingTrail;
+  readonly trailStart?: TrailStart;
 }
 
 export interface AnalysisRunOutcome {
@@ -72,20 +75,26 @@ export class AgentOrchestrator {
       const leaseExpiresAt = new Date(Date.parse(acquiredAt) + this.leaseMs).toISOString();
       acquired = await this.queue.acquire(record.annotationId, this.options.ownerId, acquiredAt, leaseExpiresAt);
       this.options.onAnalysisChange?.(acquired, true);
-      apiKey = await this.options.secrets.getProviderApiKey(this.options.settings.provider.providerId);
+      const config = createProviderConfig(this.options.settings);
+      if (!config.harness) apiKey = await this.options.secrets.getProviderApiKey(config.providerId);
       const provider = this.options.provider ?? new ProviderClient({
-        config: createProviderConfig(this.options.settings),
+        config,
         apiKey
       });
+      const { readingTrail, trailStart, settings } = this.options;
       selection = await this.selector.select({
         annotationId: acquired.annotationId,
         pdfHash: acquired.pdfHash,
         profileNotePath: this.options.settings.profileNotePath,
-        contextBudget: this.options.settings.contextBudget
+        contextBudget: this.options.settings.contextBudget,
+        readingTrail: acquired.readingTrailId && settings.useReadingTrail
+          ? (trailStart?.id === acquired.readingTrailId ? trailStart.prior.slice(-settings.readingTrailLimit) : await readingTrail?.snapshot())
+          : undefined,
+        trailEventId: acquired.readingTrailId
       });
-      const { settings, fs } = this.options;
+      const { fs } = this.options;
       let capturePng: ArrayBuffer | undefined;
-      if (selection.payload.currentAnnotation.metadata.source.type === "region" && supportsVision(settings.provider)) {
+      if (selection.payload.currentAnnotation.metadata.source.type === "region" && acceptsCapture(config)) {
         const directory = annotationDirectory(settings.annotationsRoot, acquired.pdfHash, acquired.annotationId);
         capturePng = await fs.readBinary(joinVaultPath(directory, "capture.png"));
         if (capturePng.byteLength === 0) {
@@ -95,7 +104,7 @@ export class AgentOrchestrator {
       if (!capturePng) await selection.prepareContext?.("");
       const result = await provider.analyze({
         analysisRunId: acquired.analysisRunId!,
-        model: settings.provider.model,
+        model: config.model,
         payload: selection.payload,
         capturePng,
         prepareContext: selection.prepareContext,
@@ -113,6 +122,9 @@ export class AgentOrchestrator {
         imagePng: result.imagePng,
         contextManifest: selection.manifest
       });
+      if (acquired.readingTrailId) {
+        await this.options.readingTrail?.explain(acquired.readingTrailId, acquired.analysisRunId!, result.markdown);
+      }
       return {
         annotationId: acquired.annotationId,
         analysisRunId: acquired.analysisRunId!,
@@ -144,7 +156,8 @@ function sanitizeError(error: unknown, apiKey: string | null, selection: Context
     apiKey,
     selection?.payload.currentAnnotation.rawMarkdown,
     selection?.payload.profileNote.markdown,
-    ...(selection?.payload.samePdfAnnotations.flatMap((annotation) => [annotation.rawMarkdown, annotation.historicalInterpretation?.excerpt]) ?? [])
+    ...(selection?.payload.samePdfAnnotations.flatMap((annotation) => [annotation.rawMarkdown, annotation.historicalInterpretation?.excerpt]) ?? []),
+    ...(selection?.payload.readingTrail?.flatMap(({ excerpt, question }) => [excerpt, question]) ?? [])
   ]);
 }
 

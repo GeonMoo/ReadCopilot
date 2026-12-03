@@ -9,6 +9,7 @@ export const WORKBENCH_HOTKEYS = {
   violet: { label: "Violet", key: "5" },
   zoomOut: { label: "Zoom out", key: "Ctrl+-" },
   zoomIn: { label: "Zoom in", key: "Ctrl++" },
+  cursor: { label: "Cursor", key: "C" },
   pan: { label: "Drag to pan", key: "D" },
   sidebar: { label: "Toggle PDF annotations", key: "T" }
 } as const;
@@ -26,11 +27,19 @@ export function normalizeWorkbenchHotkeys(saved: unknown): WorkbenchHotkeys {
   if (!saved || typeof saved !== "object") {
     return DEFAULT_HOTKEYS;
   }
+  const savedBindings = saved as Record<string, unknown>;
   const bindings = { ...DEFAULT_HOTKEYS };
   for (const action of WORKBENCH_ACTIONS) {
-    const key = (saved as Record<string, unknown>)[action];
+    const key = savedBindings[action];
     if (typeof key === "string" && BINDING.test(key)) {
       bindings[action] = key;
+    }
+  }
+  if (typeof savedBindings.cursor !== "string" || !BINDING.test(savedBindings.cursor)) {
+    const occupied = new Set(WORKBENCH_ACTIONS.filter((action) => action !== "cursor").map((action) => bindings[action]));
+    if (occupied.has(bindings.cursor)) {
+      const candidates = ["Shift+C", "Alt+C", ...Array.from({ length: 12 }, (_, index) => `F${index + 1}`)];
+      bindings.cursor = candidates.find((key) => !occupied.has(key)) ?? bindings.cursor;
     }
   }
   return new Set(Object.values(bindings)).size === WORKBENCH_ACTIONS.length ? bindings : DEFAULT_HOTKEYS;

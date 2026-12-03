@@ -19,6 +19,15 @@ export interface ProviderSettings {
 
 export const DEEPSEEK_MAX_OUTPUT_TOKENS = 393216;
 
+export const HARNESS_NAMES = { codex: "Codex", claude: "Claude Code" };
+
+export interface HarnessSettings {
+  readonly kind: keyof typeof HARNESS_NAMES;
+  readonly executable: string;
+  readonly model: string;
+  readonly useImages: boolean;
+}
+
 export interface ContextBudget {
   readonly minimumTokens: number;
   readonly maximumTokens?: number;
@@ -38,8 +47,13 @@ export interface PdfContextualAnnotationSettings {
   readonly profileNotePath: string;
   readonly textMark: TextMark;
   readonly openPdfFromFileExplorer: boolean;
+  readonly searchFullDocumentByDefault: boolean;
   readonly hotkeys: WorkbenchHotkeys;
   readonly contextBudget: ContextBudget;
+  readonly readingTrailLimit: number;
+  readonly useReadingTrail: boolean;
+  readonly analysisMode: "api" | "harness";
+  readonly harness: HarnessSettings;
   readonly provider: ProviderSettings;
   readonly providerProfiles: Readonly<Partial<Record<ProviderChoice, ProviderConnection | null>>>;
 }
@@ -49,8 +63,13 @@ export const DEFAULT_SETTINGS: PdfContextualAnnotationSettings = {
   profileNotePath: "Agent Profile.md",
   textMark: DEFAULT_TEXT_MARK,
   openPdfFromFileExplorer: false,
+  searchFullDocumentByDefault: false,
   hotkeys: normalizeWorkbenchHotkeys(undefined),
   contextBudget: { minimumTokens: 0 },
+  readingTrailLimit: 20,
+  useReadingTrail: true,
+  analysisMode: "api",
+  harness: { kind: "codex", executable: "", model: "", useImages: true },
   providerProfiles: {},
   provider: {
     providerId: "manual",
@@ -190,8 +209,19 @@ export function normalizeSettings(settings: PdfContextualAnnotationSettings): Pd
     profileNotePath: normalizeProfileNotePath(settings.profileNotePath),
     textMark: normalizeTextMark(settings.textMark),
     openPdfFromFileExplorer: settings.openPdfFromFileExplorer === true,
+    searchFullDocumentByDefault: settings.searchFullDocumentByDefault === true,
     hotkeys: normalizeWorkbenchHotkeys(settings.hotkeys),
     contextBudget: normalizeContextBudget(settings.contextBudget),
+    readingTrailLimit: Number.isSafeInteger(settings.readingTrailLimit) && settings.readingTrailLimit > 0
+      ? settings.readingTrailLimit : DEFAULT_SETTINGS.readingTrailLimit,
+    useReadingTrail: settings.useReadingTrail !== false,
+    analysisMode: settings.analysisMode === "harness" ? "harness" : "api",
+    harness: {
+      kind: settings.harness?.kind === "claude" ? "claude" : "codex",
+      executable: typeof settings.harness?.executable === "string" ? settings.harness.executable.trim() : "",
+      model: typeof settings.harness?.model === "string" ? settings.harness.model.trim() : "",
+      useImages: settings.harness?.useImages !== false
+    },
     provider: normalizeProvider(settings.provider)
   };
 }

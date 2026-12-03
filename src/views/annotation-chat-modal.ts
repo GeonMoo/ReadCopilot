@@ -2,19 +2,22 @@ import { Component, MarkdownRenderer, Modal, type App } from "obsidian";
 import type { AnnotationChatTurn } from "../analysis/provider/analysis-provider";
 import { normalizeConclusionMath } from "./conclusion-markdown";
 
-export interface ChatTurn extends AnnotationChatTurn {
-  saved?: boolean;
+export interface AnnotationConversation {
+  readonly id: string;
+  readonly turns: AnnotationChatTurn[];
+  savedTurns: number;
   saving?: Promise<void>;
 }
 
 export function createAnnotationChatModal(
   app: App,
   owner: Component,
-  details: { page: number; selectedText?: string; sourcePath: string },
-  turns: ChatTurn[],
-  ask: (question: string, searchWholePdf: boolean, signal: AbortSignal, onDelta: (delta: string) => void) => Promise<string>,
+  details: { page: number; selectedText?: string; sourcePath: string; useReadingTrail: boolean; searchFullDocumentByDefault: boolean },
+  conversation: AnnotationConversation,
+  ask: (question: string, searchWholePdf: boolean, useReadingTrail: boolean, signal: AbortSignal, onDelta: (delta: string) => void) => Promise<string>,
   save: (entry: string) => Promise<void>
 ): Modal {
+  const { turns } = conversation;
   const modal = new Modal(app).setTitle("Chat with this");
   const component = owner.addChild(new Component());
   const lifetime = new AbortController();
@@ -34,8 +37,46 @@ export function createAnnotationChatModal(
   const actions = form.createDiv("modal-button-container");
   const searchLabel = actions.createEl("label", { cls: "pdf-agent-chat-search-option" });
   const search = searchLabel.createEl("input", { attr: { type: "checkbox" } });
+  search.checked = details.searchFullDocumentByDefault;
   searchLabel.createSpan({ text: "Search full document" });
+  const trailLabel = actions.createEl("label", { cls: "pdf-agent-chat-search-option" });
+  const trail = trailLabel.createEl("input", { attr: { type: "checkbox" } });
+  trail.checked = details.useReadingTrail;
+  trailLabel.createSpan({ text: "Use reading trail" });
   const askButton = actions.createEl("button", { text: "Ask", cls: "mod-cta", attr: { type: "submit" } });
+  const saveActions = modal.contentEl.createDiv("pdf-agent-chat-save");
+  const saveError = saveActions.createSpan({ attr: { role: "status" } });
+  const add = saveActions.createEl("button", { attr: { type: "button" } });
+  const updateSave = () => {
+    const saved = turns.length === conversation.savedTurns;
+    saveActions.hidden = !turns.length;
+    add.disabled = saved || Boolean(conversation.saving);
+    add.setText(conversation.saving ? "Adding to conclusion…" : saved ? "Added to conclusion" : "Add to conclusion");
+  };
+  const showSaveStatus = async (pending: Promise<void>) => {
+    saveError.setText("");
+    updateSave();
+    try {
+      await pending;
+    } catch (reason) {
+      saveError.setText(errorMessage(reason));
+    } finally {
+      updateSave();
+    }
+  };
+  component.registerDomEvent(add, "click", () => {
+    if (conversation.saving || turns.length === conversation.savedTurns) return;
+    const count = turns.length;
+    const entry = turns.map(({ question, answer }) => `**Question:** ${question}\n\n**Answer**\n\n${answer}`).join("\n\n---\n\n");
+    conversation.saving = save(entry).then(() => {
+      conversation.savedTurns = count;
+    }).finally(() => {
+      conversation.saving = undefined;
+    });
+    void showSaveStatus(conversation.saving);
+  });
+  updateSave();
+  if (conversation.saving) void showSaveStatus(conversation.saving);
 
   const addTurn = (question: string) => {
     const article = transcript.createEl("article", { cls: "pdf-agent-chat-turn" });
@@ -44,39 +85,13 @@ export function createAnnotationChatModal(
   };
   const scrollToEnd = () => { transcript.scrollTop = transcript.scrollHeight; };
   const isNearEnd = () => transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight <= 24;
-  const showTurn = (turn: ChatTurn, { article, answer } = addTurn(turn.question), follow = true) => {
+  const showTurn = (turn: AnnotationChatTurn, { answer } = addTurn(turn.question), follow = true) => {
     answer.empty();
     answer.removeClass("pdf-agent-chat-draft");
     answer.addClass("markdown-rendered");
     void MarkdownRenderer.render(app, normalizeConclusionMath(turn.answer), answer, details.sourcePath, component)
       .catch(() => { answer.setText(turn.answer); })
       .finally(() => { if (follow) scrollToEnd(); });
-    const add = article.createEl("button", {
-      text: turn.saved ? "Added to conclusion" : "Add to conclusion", attr: { type: "button" }
-    });
-    add.disabled = Boolean(turn.saved);
-    const error = article.createDiv({ attr: { role: "status" } });
-    const showSaveStatus = async (pending: Promise<void>) => {
-      add.disabled = true;
-      error.setText("");
-      try {
-        await pending;
-        add.setText("Added to conclusion");
-      } catch (reason) {
-        add.disabled = false;
-        error.setText(errorMessage(reason));
-      }
-    };
-    if (turn.saving) void showSaveStatus(turn.saving);
-    component.registerDomEvent(add, "click", () => {
-      if (turn.saved || turn.saving) return;
-      turn.saving = save(`**Question:** ${turn.question}\n\n**Answer**\n\n${turn.answer}`).then(() => {
-        turn.saved = true;
-      }).finally(() => {
-        turn.saving = undefined;
-      });
-      void showSaveStatus(turn.saving);
-    });
     if (follow) scrollToEnd();
   };
   turns.forEach((turn) => showTurn(turn));
@@ -99,9 +114,10 @@ export function createAnnotationChatModal(
     askButton.disabled = true;
     input.readOnly = true;
     search.disabled = true;
+    trail.disabled = true;
     status.setText(search.checked ? "Checking the PDF for relevant passages…" : "Waiting for an answer…");
     scrollToEnd();
-    void ask(question, search.checked, lifetime.signal, (delta) => {
+    void ask(question, search.checked, trail.checked, lifetime.signal, (delta) => {
       if (lifetime.signal.aborted) return;
       const follow = isNearEnd();
       if (!text.length) status.setText("Answering…");
@@ -112,6 +128,7 @@ export function createAnnotationChatModal(
       const turn = { question, answer };
       const follow = isNearEnd();
       turns.push(turn);
+      updateSave();
       input.value = "";
       status.setText("");
       showTurn(turn, draft, follow);
@@ -124,6 +141,7 @@ export function createAnnotationChatModal(
       if (lifetime.signal.aborted) return;
       input.readOnly = false;
       search.disabled = false;
+      trail.disabled = false;
       askButton.disabled = false;
       input.focus();
     });

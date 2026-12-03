@@ -1,4 +1,6 @@
-export const READING_EXTENSIONS = ["txt", "html", "htm", "doc", "docx"];
+import { SHORTCUT_EXTENSION } from "./remote-document";
+
+export const READING_EXTENSIONS = ["txt", "html", "htm", "doc", "docx", SHORTCUT_EXTENSION];
 
 export function isWordDocument(extension: string): boolean {
   return extension === "doc" || extension === "docx";
@@ -6,6 +8,10 @@ export function isWordDocument(extension: string): boolean {
 
 export function isReadingDocument(extension: string): boolean {
   return ["pdf", "md", ...READING_EXTENSIONS].includes(extension.toLowerCase());
+}
+
+export function readingDocumentKey(extension: string, digest: string, remote: boolean): string {
+  return remote ? `url-${extension}-${digest}` : extension === "pdf" ? digest : `${extension}-${digest}`;
 }
 
 export function decodeDocument(bytes: ArrayBuffer, html: boolean): string {

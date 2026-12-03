@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { AgentOrchestrator } from "../../src/analysis/agent-orchestrator";
+import { askAboutAnnotation } from "../../src/analysis/annotation-chat";
 import type { AnalysisProvider, AnalysisProviderRequest } from "../../src/analysis/provider/analysis-provider";
+import * as harnessClient from "../../src/analysis/provider/harness-client";
 import { createProviderConfig } from "../../src/analysis/provider/provider-config";
 import { ProviderClient } from "../../src/analysis/provider/provider-client";
 import { analysisArtifactDirectory, joinVaultPath } from "../../src/storage/vault-paths";
@@ -12,6 +14,47 @@ import type { AnnotationMetadata } from "../../src/domain/annotation";
 import { InMemoryVaultFileSystem } from "../helpers/in-memory-vault";
 
 describe("provider context orchestration", () => {
+  it.each(["codex", "claude"] as const)("uses the %s harness for conclusions and chat without fetching an API key", async (kind) => {
+    const fs = new InMemoryVaultFileSystem();
+    const pdfHash = await createPdfHash("harness fixture");
+    const current = await persistedRawAnnotation(fs, pdfHash, "The experiment measured 78 ms.", 1, "2026-08-11T14:00:00.000Z");
+    const { annotationId } = current;
+    const queue = new AnalysisQueue(fs, "PDF Notes");
+    const settings = {
+      ...DEFAULT_SETTINGS, analysisMode: "harness" as const,
+      harness: { ...DEFAULT_SETTINGS.harness, kind, model: "cli-model" }
+    };
+    const secrets = new StaticSecretStore(null);
+    const getApiKey = vi.spyOn(secrets, "getProviderApiKey");
+    const complete = vi.spyOn(harnessClient, "callHarness")
+      .mockResolvedValueOnce("The measured latency was 78 ms.")
+      .mockResolvedValueOnce("SEARCH: input size")
+      .mockResolvedValueOnce("The input was 2,000 tokens on page 2.");
+    try {
+      await queue.enqueue(current, "2026-08-11T15:00:00.000Z");
+      const orchestrator = new AgentOrchestrator({ fs, settings, secrets, ownerId: "test" });
+      const [outcome] = await orchestrator.processQueued();
+      expect(outcome.status).toBe("completed");
+      expect(await fs.readText(outcome.artifacts!.markdown)).toContain("The measured latency was 78 ms.");
+
+      const searchPdf = vi.fn(() => [{ page: 2, excerpt: "The input size was 2,000 tokens." }]);
+      const history = [{ question: "What was measured?", answer: "Latency." }];
+      const answer = await askAboutAnnotation(fs, settings, secrets, {
+        annotationId, pdfHash, question: "What was the input size?", history, pageText: "The experiment measured 78 ms.", searchPdf
+      }, new AbortController().signal);
+      expect(answer).toBe("The input was 2,000 tokens on page 2.");
+      expect(searchPdf).toHaveBeenCalledWith(["input size"]);
+      expect(complete.mock.calls.every(([config, prompt]) => config.kind === kind && prompt.model === "cli-model")).toBe(true);
+      expect(JSON.parse(complete.mock.calls[2][1].text)).toMatchObject({
+        conclusion: expect.stringContaining("The measured latency was 78 ms."),
+        history, pdfSearchResults: [{ page: 2, excerpt: "The input size was 2,000 tokens." }]
+      });
+      expect(getApiKey).not.toHaveBeenCalled();
+    } finally {
+      complete.mockRestore();
+    }
+  });
+
   it("applies the evidence budget on reread, falling back to a smaller match below the target", async () => {
     const fs = new InMemoryVaultFileSystem();
     const hash = await createPdfHash("context budget pdf");

@@ -8,6 +8,7 @@ import type { VaultFileSystem } from "../storage/write-plan";
 import { reconcileAnalysisBundle } from "./analysis-writer";
 import { splitConclusion } from "./conclusion-appendix";
 import { SEARCH_LIMIT, type AnalysisProviderPayload, type AnalysisContextAnnotation } from "./provider/analysis-provider";
+import type { TrailEvidence, TrailEvent } from "../storage/reading-trail";
 
 const INITIAL_LIMIT = 3;
 const SUPPLEMENT_LIMIT = 3;
@@ -20,6 +21,8 @@ export interface ContextSelectionInput {
   readonly profileNotePath?: string;
   readonly question?: string;
   readonly contextBudget?: ContextBudget;
+  readonly readingTrail?: readonly TrailEvent[];
+  readonly trailEventId?: string;
 }
 
 export interface ContextSelection {
@@ -63,20 +66,21 @@ export class ContextSelector {
     const rejected = new Map<string, ContextDecision>();
     const adopted = new Set<string>();
     const samePdfAnnotations: AnalysisContextAnnotation[] = [];
+    const readingTrail: TrailEvidence[] = [];
     const selection = {
-      payload: { currentAnnotation: current, samePdfAnnotations, profileNote },
+      payload: { currentAnnotation: current, samePdfAnnotations, profileNote, readingTrail: input.readingTrail?.length ? readingTrail : undefined },
       get manifest(): ContextManifest { return { selected, rejected: [...rejected.values()] }; }
     };
     const describeCapture = (description: string) => {
       if (description.trim()) selected[0] = { ...selected[0], excerpt: "框选图提取：" + excerpt(description) };
     };
     const { minimumTokens = 0, maximumTokens = Infinity } = input.contextBudget ?? {};
-    if (!includeContext || maximumTokens === 0) {
+    if ((!includeContext && !input.readingTrail?.length) || maximumTokens === 0) {
       return { ...selection, prepareContext: async (description) => describeCapture(description) };
     }
 
     const candidates: AnalysisContextAnnotation[] = [];
-    for (const entry of this.index.findPdfAnnotations(snapshot, input.pdfHash)) {
+    for (const entry of includeContext ? this.index.findPdfAnnotations(snapshot, input.pdfHash) : []) {
       if (entry.annotationId === input.annotationId) continue;
       const candidate = await this.queue.withAnnotationMutation(entry.annotationId, async () =>
         await this.fs.exists(joinVaultPath(annotationDirectory(this.annotationsRoot, entry.pdfHash, entry.annotationId), "metadata.json"))
@@ -126,6 +130,25 @@ export class ContextSelector {
       if (prepared) return;
       prepared = true;
       describeCapture(captureDescription);
+      const query = input.question ?? [current.metadata.source.selectedText, captureDescription].join(" ");
+      const primaryTokens = estimateTokens(JSON.stringify({ current, question: input.question, captureDescription }));
+      for (const { event, score, reason } of rankTrail(input, query, current.metadata.source.pdfPath)) {
+        const { id, ...evidence } = event;
+        const tokens = estimateTokens(JSON.stringify(evidence));
+        const item: ContextDecision = {
+          annotationId: "trail:" + id, reason, relevance: score, stage: "trail",
+          path: event.source.document, page: event.source.page, paragraph: event.source.paragraph,
+          textOffset: event.source.textOffset,
+          excerpt: event.kind === "question" ? [excerpt(event.question), event.excerpt].filter(Boolean).join(" / ") : event.excerpt
+        };
+        if (Math.max(primaryTokens, contextTokens) + tokens > maximumTokens) {
+          rejected.set(item.annotationId, { ...item, reason: "超出阅读轨迹上下文预算" });
+          continue;
+        }
+        contextTokens = Math.max(primaryTokens, contextTokens) + tokens;
+        selected.push(item);
+        readingTrail.push(evidence);
+      }
       for (const { candidate, match: hit } of rank([current.metadata.source.selectedText, captureDescription].join(" "), candidates)) {
         const eligible = hit.score > 0 && (!hit.weak || contextTokens < minimumTokens);
         if (eligible && samePdfAnnotations.length < INITIAL_LIMIT) {
@@ -190,6 +213,44 @@ export class ContextSelector {
   private async readIfPresent(path: string): Promise<string | undefined> {
     if (await this.fs.exists(path)) return this.fs.readText(path);
   }
+}
+
+function rankTrail(input: ContextSelectionInput, query: string, document: string) {
+  const candidates = [...(input.readingTrail ?? [])].reverse().filter((event) =>
+    event.id !== input.trailEventId && !(event.kind === "annotation" && event.annotationId === input.annotationId));
+  const previousDocument = /上[一个](?:篇|份|文档)|前一[篇份]|上一篇|(?:previous|last|earlier) (?:document|paper)/i.test(query);
+  const priorDocument = (candidates.find((event) => event.kind === "visit" && event.source.document !== document)
+    ?? candidates.find((event) => event.source.document !== document))?.source.document;
+  const references: readonly [TrailEvent["kind"], RegExp][] = [
+    ["visit", /刚(?:才)?(?:读|看)(?:过)?的|(?:上(?:一|个)|前一)(?:篇|份|个文档)|(?:previous|last) (?:document|paper|passage)|(?:just|last) read/i],
+    ["annotation", /(?:上(?:一|个)|前一)个?标注|刚(?:保存|标|划).*?(?:注|片段)|(?:previous|last|earlier) (?:annotation|highlight)/i],
+    ["reread", /(?:上(?:一|个|次)|前一|刚才).*?(?:解释|解读)|(?:previous|last|earlier) (?:explanation|interpretation)/i],
+    ["question", /(?:上一|上个|刚才的).*?问题|(?:previous|last|earlier) (?:question|answer)/i]
+  ];
+  const explicit = new Set<TrailEvent>();
+  for (const [kind, pattern] of references) {
+    if (!pattern.test(query)) continue;
+    const eligible = candidates.filter((event) => event.kind === kind && (kind !== "reread" || event.excerpt));
+    const prior = kind === "visit" || previousDocument ? eligible.find((event) => event.source.document === priorDocument) : eligible[0];
+    const chosen = prior ?? (previousDocument ? undefined : eligible[0]);
+    if (chosen) explicit.add(chosen);
+  }
+  const queryTerms = terms(query);
+  const seen = new Set<string>();
+  return candidates.map((event) => {
+    const question = event.kind === "question" ? event.question : "";
+    const direct = explicit.has(event);
+    const hit = match(queryTerms, [event.excerpt, question, event.source.document].join(" "), true);
+    return { event, score: direct ? 1 : hit.score, direct,
+      reason: direct ? "回应明确的阅读回指" : "阅读轨迹命中 " + hit.terms.join("、") };
+  }).filter(({ score }) => score > 0).sort((a, b) => Number(b.direct) - Number(a.direct) || b.score - a.score)
+    .filter(({ event }) => {
+      const key = event.kind === "annotation" ? event.annotationId
+        : JSON.stringify([event.kind, event.source, event.excerpt, event.kind === "question" ? event.question : undefined]);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
 }
 
 function decision(candidate: AnalysisContextAnnotation, reason: string, relevance: number, stage: ContextDecision["stage"], term?: string): ContextDecision {

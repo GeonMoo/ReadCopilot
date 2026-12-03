@@ -12,10 +12,19 @@ export class TextDocumentSurface implements PdfSurfaceAdapter {
   private page: PdfPageDescriptor | null = null;
   private component: Component | null = null;
 
-  constructor(private readonly app: App, private readonly owner: Component, private readonly extension: string) {}
+  constructor(
+    private readonly app: App,
+    private readonly owner: Component,
+    private readonly extension: string,
+    private readonly sourceUrl?: string
+  ) {}
 
   getCurrentSource(): PdfDocumentSource | null {
     return this.source;
+  }
+
+  updateSourcePath(path: string): void {
+    if (this.source) this.source = { ...this.source, path };
   }
 
   async mount(container: HTMLElement, source: PdfDocumentSource): Promise<readonly PdfPageDescriptor[]> {
@@ -42,7 +51,7 @@ export class TextDocumentSurface implements PdfSurfaceAdapter {
       this.component = this.owner.addChild(new Component());
       await MarkdownRenderer.render(this.app, text, textLayer, source.path, this.component);
     } else if (html) {
-      renderHtmlPreview(textLayer, text, this.app.vault, source.path);
+      renderHtmlPreview(textLayer, text, this.app.vault, source.path, this.sourceUrl);
     } else {
       textLayer.createEl("pre", { cls: "pdf-agent-plain-text", text });
     }

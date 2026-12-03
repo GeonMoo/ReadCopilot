@@ -15,12 +15,27 @@ export function splitConclusion(markdown: string): { conclusion: string; appendi
   return { conclusion: markdown };
 }
 
-export function appendConclusionEntry(markdown: string, entry: string): string {
+export function appendConclusionEntry(markdown: string, entry: string, chatId?: string): string {
   const newline = markdown.includes("\r\n") ? "\r\n" : "\n";
+  const { conclusion, appendix } = splitConclusion(markdown);
+  const quotedEntry = entry.trim().split(/\r?\n/).map((line) => line ? "> " + line : ">").join(newline) + newline;
+  let block = quotedEntry;
+  if (chatId) {
+    const opening = `<!-- pdf-agent-chat:${chatId} -->`;
+    const closing = `<!-- /pdf-agent-chat:${chatId} -->`;
+    block = opening + newline + quotedEntry + closing + newline;
+    const start = appendix?.indexOf("\n" + opening) ?? -1;
+    if (appendix && start >= 0) {
+      const end = appendix.indexOf("\n" + closing, start + opening.length + 1);
+      if (end >= 0) {
+        const after = appendix.slice(end + closing.length + 1).replace(/^\r?\n/, "");
+        return conclusion + appendix.slice(0, start + 1) + block + after;
+      }
+    }
+  }
   const prefix = markdown && !markdown.endsWith(newline + newline)
     ? markdown + (markdown.endsWith(newline) ? newline : newline + newline)
     : markdown;
-  const section = splitConclusion(markdown).appendix ? "" : heading + newline + newline;
-  const quotedEntry = entry.trim().split(/\r?\n/).map((line) => line ? "> " + line : ">").join(newline);
-  return prefix + section + quotedEntry + newline;
+  const section = appendix ? "" : heading + newline + newline;
+  return prefix + section + block;
 }

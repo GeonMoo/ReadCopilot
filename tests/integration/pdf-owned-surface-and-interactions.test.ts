@@ -4,6 +4,7 @@ import { OwnedPdfSurfaceAdapter } from "../../src/integration/pdf/owned-pdf-view
 import type { PdfCaptureSelection, PdfSurfaceAdapter } from "../../src/integration/pdf/pdf-surface-adapter";
 import { PdfWorkbenchController, type PdfWorkbenchState } from "../../src/views/pdf-workbench-controller";
 import { PdfWorkbenchInteractions, VisiblePageTracker } from "../../src/views/pdf-workbench-interactions";
+import { PdfWorkbenchView } from "../../src/views/pdf-workbench-view";
 import { DEFAULT_SETTINGS } from "../../src/settings/plugin-settings";
 import { InMemoryVaultFileSystem } from "../helpers/in-memory-vault";
 
@@ -191,7 +192,76 @@ describe("owned PDF surface and interactions", () => {
         { left: 102, top: 20, width: 40, height: 14 },
         { left: 20, top: 35, width: 90, height: 14 }
       ]
-    }));
+    }), undefined);
+  });
+
+  it("uses U and H to mark a cursor selection or switch tools when there is no selection in this reader", () => {
+    installFakeDomGlobals();
+    const { reader, text } = pageTree(1);
+    const other = pageTree(2);
+    const capture = vi.fn().mockResolvedValue(undefined);
+    const rects = [{ left: 30, top: 40, width: 60, height: 20 } as DOMRect];
+    let selection: Selection | null = fakeSelection(text, rects, "reading focus");
+    const interactions = new PdfWorkbenchInteractions({
+      root: reader as unknown as HTMLElement,
+      controller: { showCapturing: vi.fn(), capture },
+      getSelection: () => selection
+    });
+    const underline = { click: vi.fn(() => interactions.setTextMode("select")) };
+    const highlight = { click: vi.fn(() => interactions.setTextMode("select")) };
+    const cursor = { click: vi.fn(() => interactions.setTextMode("cursor")) };
+    const view = Object.assign(Object.create(PdfWorkbenchView.prototype), {
+      app: { workspace: { getActiveViewOfType: () => view } },
+      controller: {},
+      interactions,
+      textMark: { style: "highlight", color: "#258563" },
+      plugin: { settings: DEFAULT_SETTINGS },
+      hotkeyButtons: new Map([["underline", underline], ["highlight", highlight], ["cursor", cursor]])
+    });
+    const press = (key: string) => Reflect.apply(PdfWorkbenchView.prototype["onWorkbenchHotkey"], view, [{
+      key, getModifierState: () => false, preventDefault() {}, stopPropagation() {}
+    }]);
+    interactions.bind();
+    press("c");
+    expect(cursor.click).toHaveBeenCalledOnce();
+    reader.dispatch("mouseup", { target: text, button: 0 });
+    expect(capture).not.toHaveBeenCalled();
+    expect(selection.removeAllRanges).not.toHaveBeenCalled();
+
+    press("u");
+    expect(capture).toHaveBeenCalledWith(expect.objectContaining({ page: 1, selectedText: "reading focus" }),
+      { style: "underline", color: "#258563" });
+    expect(selection.removeAllRanges).toHaveBeenCalledOnce();
+
+    interactions.setPanMode(true);
+    interactions.setPanMode(false);
+    expect(interactions.mode).toBe("cursor");
+    selection = null;
+    press("h");
+    expect(highlight.click).toHaveBeenCalledOnce();
+    expect(interactions.mode).toBe("select");
+
+    press("c");
+    press("u");
+    expect(underline.click).toHaveBeenCalledOnce();
+    expect(interactions.mode).toBe("select");
+
+    press("c");
+    selection = fakeSelection(other.text, rects, "other reader");
+    press("h");
+    expect(highlight.click).toHaveBeenCalledTimes(2);
+    expect(interactions.mode).toBe("select");
+    expect(selection.removeAllRanges).not.toHaveBeenCalled();
+    expect(capture).toHaveBeenCalledTimes(1);
+
+    press("c");
+    selection = fakeSelection(text, rects, "second selection");
+    reader.dispatch("mouseup", { target: text, button: 0 });
+    press("h");
+    expect(capture).toHaveBeenLastCalledWith(expect.objectContaining({ selectedText: "second selection" }),
+      { style: "highlight", color: "#258563" });
+    expect(highlight.click).toHaveBeenCalledTimes(2);
+    expect(interactions.mode).toBe("cursor");
   });
 
   it("captures pointer and keyboard region boxes", async () => {
@@ -257,7 +327,7 @@ describe("owned PDF surface and interactions", () => {
     reader.dispatch("mouseup", { target: text, button: 0 });
     expect(capture).toHaveBeenLastCalledWith(expect.objectContaining({
       type: "text", rects: [{ left: 10, top: 10, width: 30, height: 10 }]
-    }));
+    }), undefined);
 
     interactions.setRegionMode(true);
     reader.dispatch("pointerdown", pointer(page, 30, 40));
@@ -506,6 +576,10 @@ class FakeElement {
       return this;
     }
     return this.parentElement?.closest(selector) ?? null;
+  }
+
+  contains(node: FakeElement): boolean {
+    return node === this || this.children.some((child) => child.contains(node));
   }
 
   querySelectorAll(selector: string): FakeElement[] {

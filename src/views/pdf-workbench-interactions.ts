@@ -1,9 +1,10 @@
+import type { TextMark } from "../domain/annotation";
 import { distinctTextRects, type ViewportRect } from "../domain/coordinates";
 import { anchorDocumentRange, documentQuoteRanges } from "../integration/document/text-anchor";
 import type { PdfCaptureSelection } from "../integration/pdf/pdf-surface-adapter";
 
 export interface PdfWorkbenchInteractionController {
-  capture(selection: PdfCaptureSelection): Promise<unknown>;
+  capture(selection: PdfCaptureSelection, mark?: TextMark): Promise<unknown>;
   showCapturing(): void;
 }
 
@@ -17,10 +18,12 @@ export interface PdfWorkbenchInteractionOptions {
   readonly createRegionImage?: (page: number, rect: ViewportRect) => Uint8Array;
 }
 
-type InteractionMode = "select" | "region" | "pan";
+type TextMode = "select" | "cursor";
+type InteractionMode = TextMode | "region" | "pan";
 
 export class PdfWorkbenchInteractions {
-  private mode: InteractionMode = "select";
+  private textMode: TextMode = "select";
+  private currentMode: InteractionMode = this.textMode;
   private drag: { readonly page: number; readonly pointerId?: number; readonly startX: number; readonly startY: number; currentX: number; currentY: number } | null = null;
   private pan: { readonly pointerId: number; readonly x: number; readonly y: number; readonly left: number; readonly top: number } | null = null;
   private readonly getSelection: () => Selection | null;
@@ -55,19 +58,37 @@ export class PdfWorkbenchInteractions {
   }
 
   setRegionMode(enabled: boolean): void {
-    this.setMode(enabled ? "region" : "select");
+    this.setMode(enabled ? "region" : this.textMode);
   }
 
   setPanMode(enabled: boolean): void {
-    this.setMode(enabled ? "pan" : "select");
+    this.setMode(enabled ? "pan" : this.textMode);
   }
 
-  setMode(mode: InteractionMode): void {
+  get mode(): InteractionMode {
+    return this.currentMode;
+  }
+
+  setTextMode(mode: TextMode): void {
+    this.textMode = mode;
+    this.resetMode();
+  }
+
+  resetMode(): void {
+    this.setMode(this.textMode);
+  }
+
+  captureCursorSelection(mark: TextMark): boolean {
+    return this.mode === "cursor" && this.saveTextSelection(mark);
+  }
+
+  private setMode(mode: InteractionMode): void {
     const { root } = this.options;
     this.cancelPointer();
-    this.mode = mode;
+    this.currentMode = mode;
     root.dataset.pdfAgentRegionMode = String(mode === "region");
     root.dataset.pdfAgentPanMode = String(mode === "pan");
+    root.dataset.pdfAgentCursorMode = String(mode === "cursor");
     this.options.onModeChange?.(mode);
   }
 
@@ -86,15 +107,9 @@ export class PdfWorkbenchInteractions {
   };
 
   private readonly onMouseUp = (event: MouseEvent): void => {
-    if (this.mode !== "select" || event.button !== 0) {
-      return;
+    if (this.mode === "select" && event.button === 0) {
+      this.saveTextSelection();
     }
-    const selection = this.captureTextSelection();
-    if (!selection) {
-      return;
-    }
-    this.getSelection()?.removeAllRanges();
-    void this.options.controller.capture(selection);
   };
 
   private readonly onPointerDown = (event: PointerEvent): void => {
@@ -229,32 +244,35 @@ export class PdfWorkbenchInteractions {
     event.preventDefault();
   };
 
-  private captureTextSelection(): PdfCaptureSelection | null {
+  private saveTextSelection(mark?: TextMark): boolean {
     const selection = this.getSelection();
     if (!selection || selection.isCollapsed || selection.rangeCount < 1 || !selection.toString().trim()) {
-      return null;
+      return false;
     }
     const range = selection.getRangeAt(0);
     const page = pageFromTarget(range.commonAncestorContainer);
-    if (!page) {
-      return null;
+    if (!page || !this.options.root.contains(page.element)) {
+      return false;
     }
     const documentText = page.element.querySelector<HTMLElement>(".pdf-agent-document-text");
     const textAnchor = documentText ? anchorDocumentRange(range, documentText) : undefined;
-    if (documentText && !textAnchor) return null;
+    if (documentText && !textAnchor) return false;
     const rects = documentText && textAnchor
       ? Array.from(documentQuoteRanges(documentText, textAnchor)).flatMap((part) => measureTextRange(part, page.element))
       : measureTextRange(range, page.element);
     if (rects.length === 0) {
-      return null;
+      return false;
     }
-    return {
+    const capture: PdfCaptureSelection = {
       type: "text",
       page: page.page,
       selectedText: selection.toString(),
       rects,
       ...(textAnchor ? { textAnchor } : {})
     };
+    selection.removeAllRanges();
+    void this.options.controller.capture(capture, mark);
+    return true;
   }
 
   private captureAfterFrame(selection: PdfCaptureSelection): void {

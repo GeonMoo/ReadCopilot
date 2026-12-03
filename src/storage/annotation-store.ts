@@ -25,19 +25,20 @@ export class AnnotationStore {
     this.index = new PositionIndex(fs, annotationsRoot);
   }
 
-  async setAnnotationColor(annotationId: string, color: string): Promise<void> {
+  async setAnnotationColor(annotationId: string, color: string): Promise<AnnotationMetadata> {
     const queue = new AnalysisQueue(this.fs, this.annotationsRoot);
-    await queue.withAnnotationMutation(annotationId, async () => {
+    return queue.withAnnotationMutation(annotationId, async () => {
       const entry = this.index.findAnnotation(await this.index.load(), annotationId);
       if (!entry || !/^ann-[0-9a-f]{24}$/.test(annotationId) || !/^[\w-]+$/.test(entry.pdfHash)) {
         throw new Error("Invalid annotation path");
       }
       const path = joinVaultPath(annotationDirectory(this.annotationsRoot, entry.pdfHash, annotationId), "metadata.json");
       const colorOverride = normalizeTextMark({ color }).color;
-      await this.fs.processText(path, (content) => {
+      const updated = await this.fs.processText(path, (content) => {
         const metadata = JSON.parse(content) as AnnotationMetadata;
         return `${JSON.stringify({ ...metadata, colorOverride }, null, 2)}\n`;
       });
+      return JSON.parse(updated) as AnnotationMetadata;
     });
   }
 

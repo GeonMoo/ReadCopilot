@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { decodeDocument } from "../../src/integration/document/formats";
+import { resolveRemoteHttpUrl } from "../../src/integration/document/html-preview";
 import { locateDocumentQuote } from "../../src/integration/document/text-anchor";
 
 describe("document reading", () => {
@@ -16,5 +17,13 @@ describe("document reading", () => {
     expect(locateDocumentQuote("A new one", { start: 0, quote: "one" })).toBe(6);
     expect(locateDocumentQuote("A one one", { start: 0, quote: "one" })).toBe(-1);
     expect(locateDocumentQuote("no match", { start: 0, quote: "one" })).toBe(-1);
+  });
+
+  it("resolves remote HTML resources without allowing active or credentialed URLs", () => {
+    const source = "https://example.com/papers/article/index.html";
+    expect(resolveRemoteHttpUrl("../figures/chart.png", source)).toBe("https://example.com/papers/figures/chart.png");
+    expect(resolveRemoteHttpUrl("#results", source)).toBe(`${source}#results`);
+    expect(resolveRemoteHttpUrl("javascript:alert(1)", source)).toBeUndefined();
+    expect(resolveRemoteHttpUrl("https://user:secret@example.com/image.png", source)).toBeUndefined();
   });
 });

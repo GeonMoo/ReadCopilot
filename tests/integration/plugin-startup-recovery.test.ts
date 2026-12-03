@@ -52,7 +52,12 @@ describe("plugin startup recovery", () => {
 
     await plugin.onload();
 
-    expect(events).toEqual(["setting-tab", "register-view", "add-command", "workspace-on:file-menu", "register-event"]);
+    expect(events).toEqual([
+      "setting-tab", "workspace-on:layout-change", "register-event", "register-event", "register-event",
+      "register-view", "add-command", "add-command", "add-command", "add-command", "add-command",
+      "add-command", "workspace-on:file-open", "register-event", "workspace-on:file-open", "register-event",
+      "workspace-on:file-menu", "register-event", "workspace-on:files-menu", "register-event"
+    ]);
     const recoveredQueue = await new AnalysisQueue(fs, "PDF Notes").load(survivor.annotationId);
     expect(recoveredQueue?.status).toBe("QUEUED");
     expect(await new AnalysisQueue(fs, "PDF Notes").load(missing.annotationId)).toBeNull();
@@ -94,7 +99,7 @@ describe("plugin startup recovery", () => {
     expect(events).toEqual([]);
   });
 
-  it("opens supported vault documents from the ribbon picker and displays their full paths", async () => {
+  it("opens supported vault documents and URLs from the ribbon picker", async () => {
     const app = new FakeObsidianApp(new InMemoryVaultFileSystem(), []);
     const files = [
       ["Papers/Study.pdf", "pdf"],
@@ -105,9 +110,14 @@ describe("plugin startup recovery", () => {
       ["Papers/Study.html", "html"],
       ["Papers/Study.doc", "doc"],
       ["Papers/Study.docx", "docx"],
+      ["arxiv.org-2503.06867.readlink", "readlink"],
       ["Papers/Study.csv", "csv"]
     ].map(([path, extension]) => Object.assign(new TFile(), { path, extension }));
     app.vault.getFiles = () => files;
+    const url = "https://arxiv.org/pdf/2503.06867";
+    const shortcut = files.at(-2)!;
+    const cachedRead = vi.fn(async () => `${url}\n`);
+    Object.assign(app.vault, { cachedRead });
     const plugin = new TestablePlugin(app, { id: "pdf-contextual-annotation-agent", name: "PDF Contextual Annotation Agent", version: "0.1.0" }, []);
     const ribbon = vi.spyOn(plugin, "addRibbonIcon");
     const activate = vi.spyOn(plugin, "activateWorkbench").mockRejectedValue(new Error("Workbench unavailable"));
@@ -117,11 +127,16 @@ describe("plugin startup recovery", () => {
       expect(ribbon).toHaveBeenCalledWith("file-search", "ReadCopilot: Open document", expect.any(Function));
       ribbon.mock.calls[0][2]({} as MouseEvent);
       expect(open).toHaveBeenCalledOnce();
-      const picker = open.mock.contexts[0] as FuzzySuggestModal<TFile>;
+      const picker = open.mock.contexts[0] as FuzzySuggestModal<TFile | string>;
       expect(picker.getItems()).toEqual(files.slice(0, -1));
       expect(picker.getItemText(files[1])).toBe("Archive/Study.PDF");
       picker.onChooseItem(files[1], {} as KeyboardEvent);
       expect(activate).toHaveBeenCalledWith(files[1]);
+      const [suggestion] = picker.getSuggestions(`  ${url}  `);
+      expect(picker.getItemText(suggestion.item)).toBe(`Open URL ${url}`);
+      picker.onChooseItem(suggestion.item, {} as KeyboardEvent);
+      await vi.waitFor(() => expect(activate).toHaveBeenCalledWith(shortcut));
+      expect(cachedRead).toHaveBeenCalledWith(shortcut);
     } finally {
       open.mockRestore();
     }
@@ -198,13 +213,14 @@ class FakeObsidianApp {
     getSecret: () => "",
     setSecret: () => undefined
   };
-  readonly vault: { adapter: FakeVaultAdapter; getFiles?: () => TFile[] };
+  readonly vault: { adapter: FakeVaultAdapter; on: (name: string) => { name: string }; getFiles?: () => TFile[] };
   readonly workspace: unknown;
   queueProcessAttempts = 0;
 
   constructor(fs: InMemoryVaultFileSystem, private readonly events: string[]) {
-    this.vault = { adapter: new FakeVaultAdapter(fs) };
+    this.vault = { adapter: new FakeVaultAdapter(fs), on: (name) => ({ name }) };
     this.workspace = {
+      onLayoutReady: () => {},
       on: (name: string) => {
         this.events.push(`workspace-on:${name}`);
         return { name };

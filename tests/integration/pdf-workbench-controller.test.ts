@@ -154,7 +154,7 @@ describe("PDF workbench controller", () => {
     expect(annotations[0].annotationCreatedAt).toBe("2026-08-11T08:00:00.000Z");
   });
 
-  it("persists conclusion edits and rejects empty or stale drafts", async () => {
+  it("reloads edits to the conclusion Markdown without changing its analysis run", async () => {
     const fs = new InMemoryVaultFileSystem();
     const pdfHash = await createPdfHash("editable conclusion");
     const annotation = await persistedRawAnnotation(fs, pdfHash, "editable", 1, "2026-08-11T08:00:00.000Z");
@@ -167,10 +167,10 @@ describe("PDF workbench controller", () => {
     const controller = new PdfWorkbenchController(options);
     await controller.setCurrentPdf(pdfHash);
 
-    await expect(controller.saveConclusion(annotationId, "original", " \n")).rejects.toThrow("cannot be empty");
     const edited = "## 结论\n\n**补充说明**\n";
-    await controller.saveConclusion(annotationId, "original", edited);
-    await expect(controller.saveConclusion(annotationId, "original", "stale edit")).rejects.toThrow("Conclusion changed");
+    const [directory] = await controller.analysisVersions(annotationId);
+    await fs.writeText(joinVaultPath(directory, "analysis.md"), edited);
+    await controller.refresh();
 
     expect(controller.getState().annotations[0].analysisMarkdown).toBe(edited);
     const reopened = await new PdfWorkbenchController(options).setCurrentPdf(pdfHash);
@@ -199,14 +199,20 @@ describe("PDF workbench controller", () => {
     await completeQueued(fs, "Initial conclusion", "2026-08-11T09:31:00.000Z");
     await queue.enqueue(annotation, "2026-08-11T10:00:00.000Z");
     const turn = "**Question:** Why?\n\n**Answer**\n\nBecause of the result.";
+    const history = turn + "\n\n---\n\n**Question:** What else?\n\n**Answer**\n\nThe baseline.";
+    await controller.appendToConclusion(annotationId, turn, "chat-id");
+    await controller.appendToConclusion(annotationId, "A later reader idea");
     await Promise.all([
-      controller.appendToConclusion(annotationId, turn),
+      controller.appendToConclusion(annotationId, history, "chat-id"),
       completeQueued(fs, "Regenerated conclusion", "2026-08-11T10:01:00.000Z")
     ]);
+    await controller.appendToConclusion(annotationId, history, "chat-id");
     const reopened = await new PdfWorkbenchController(options).setCurrentPdf(pdfHash);
     expect(reopened.annotations.find((item) => item.annotationId === annotationId)?.analysisMarkdown).toBe(
       "Regenerated conclusion\n\n## appendix\n\n> Reader idea\n\n> ## A heading inside the idea\n>\n> A detail\n\n"
-      + "> **Question:** Why?\n>\n> **Answer**\n>\n> Because of the result.\n"
+      + "<!-- pdf-agent-chat:chat-id -->\n> **Question:** Why?\n>\n> **Answer**\n>\n> Because of the result.\n"
+      + ">\n> ---\n>\n> **Question:** What else?\n>\n> **Answer**\n>\n> The baseline.\n"
+      + "<!-- /pdf-agent-chat:chat-id -->\n\n> A later reader idea\n"
     );
     expect(reopened.annotations.find((item) => item.annotationId === other.annotationId)?.analysisMarkdown).toBeUndefined();
     expect((await queue.load(annotationId))?.status).toBe("COMPLETED");
@@ -298,7 +304,7 @@ describe("PDF workbench controller", () => {
     await completeQueued(fs, "first explanation", "2026-08-11T09:10:00.000Z");
     const [directory] = await controller.analysisVersions(current.annotationId);
     const originalReferences = await fs.readText(joinVaultPath(directory, "references.md"));
-    await controller.saveConclusion(current.annotationId, "first explanation", "edited first explanation");
+    await fs.writeText(joinVaultPath(directory, "analysis.md"), "edited first explanation");
     expect(await fs.readText(joinVaultPath(directory, "references.md"))).toBe(originalReferences);
 
     await queue.enqueue(current, "2026-08-11T10:00:00.000Z");
