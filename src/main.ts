@@ -138,7 +138,7 @@ export default class PdfContextualAnnotationPlugin extends Plugin {
     }));
     this.registerDomEvent(this.app.workspace.containerEl, "click", (event) => this.openPdfFromFileExplorer(event), { capture: true });
     if (!this.settings.openPdfFromFileExplorer) {
-      const reminder = new Notice("ReadCopilot: To open PDFs with a single click, enable ‘Open PDFs on single click’ in Settings → PDF Read Copilot.", 7000);
+      const reminder = new Notice("ReadCopilot: To open PDFs with a single click, enable ‘Open PDFs on single click’ in Settings → ReadCopilot.", 7000);
       this.register(() => reminder.hide());
     }
   }
@@ -220,7 +220,7 @@ export default class PdfContextualAnnotationPlugin extends Plugin {
     await this.app.workspace.revealLeaf(leaf);
     const view = leaf.view;
     if (!(view instanceof PdfWorkbenchView)) {
-      throw new Error("PDF Read Copilot failed to open");
+      throw new Error("ReadCopilot failed to open");
     }
     return view;
   }

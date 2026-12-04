@@ -15,10 +15,11 @@ const NON_READING_CONTENT = "aside, audio, base, button, canvas, dialog, embed, 
   "script, select, style, svg, template, textarea, title, video, .katex-html, [hidden], [aria-hidden='true'], [role='dialog']";
 
 function parseInertHtml(owner: Document, html: string): DocumentFragment {
-  // Templates keep document contents inert during extraction and rendering.
-  const template = owner.createElement("template");
-  template.innerHTML = html;
-  return template.content;
+  // Parse in the template's inert document and only render newly created, allowlisted nodes.
+  const content = owner.createElement("template").content;
+  const range = owner.createRange();
+  range.selectNodeContents(content);
+  return range.createContextualFragment(html);
 }
 
 export function htmlNamingEvidence(owner: Document, html: string) {

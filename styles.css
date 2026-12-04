@@ -410,6 +410,12 @@
   background: color-mix(in srgb, var(--pdf-agent-mark-color, var(--interactive-accent)) 9%, transparent);
 }
 
+.pdf-agent-navigation-anchor {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
 .pdf-agent-region-preview[data-mark-style="region"]::after {
   border-width: 2px;
   border-style: dashed;

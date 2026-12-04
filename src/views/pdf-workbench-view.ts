@@ -113,7 +113,7 @@ export class PdfWorkbenchView extends FileView implements HoverParent {
   }
 
   getDisplayText(): string {
-    return this.file?.basename ?? "PDF Read Copilot";
+    return this.file?.basename ?? this.plugin.manifest.name;
   }
 
   canAcceptExtension(extension: string): boolean {
@@ -473,7 +473,7 @@ export class PdfWorkbenchView extends FileView implements HoverParent {
     if (region) region.disabled = true;
     this.pageWidth = 0;
     this.pageCount = 0;
-    this.pdfSurface.style.zoom = "";
+    this.pdfSurface.style.removeProperty("zoom");
     this.clearAnnotationMarkers();
     this.legacyAnchors.clear();
     this.runningAnalyses.clear();

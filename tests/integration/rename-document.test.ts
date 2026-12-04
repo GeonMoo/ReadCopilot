@@ -148,15 +148,17 @@ function bytes(text: string): ArrayBuffer {
 }
 
 function htmlDocument(tags: Readonly<Record<string, readonly string[]>>): Document {
+  const content = {
+    textContent: "Opening text",
+    querySelector: () => null,
+    querySelectorAll: (selector: string) => {
+      const key = /meta\[name="([^"]+)"/.exec(selector)?.[1];
+      return (key ? tags[key] ?? [] : []).map((value) => ({ getAttribute: () => value }));
+    }
+  };
   return {
-    createElement: () => ({ content: {
-      textContent: "Opening text",
-      querySelector: () => null,
-      querySelectorAll: (selector: string) => {
-        const key = /meta\[name="([^"]+)"/.exec(selector)?.[1];
-        return (key ? tags[key] ?? [] : []).map((content) => ({ getAttribute: () => content }));
-      }
-    } })
+    createElement: () => ({ content }),
+    createRange: () => ({ selectNodeContents: () => undefined, createContextualFragment: () => content })
   } as unknown as Document;
 }
 

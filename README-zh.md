@@ -1,4 +1,4 @@
-# PDF Read Copilot
+# ReadCopilot
 
 [English](README.md)
 
@@ -8,17 +8,17 @@
 
 ## 安装
 
-`0.1.0` 需要 Obsidian 桌面版 `1.11.4` 或以上版本。
+`0.1.1` 需要 Obsidian 桌面版 `1.11.4` 或以上版本。
 
 ### 通过第三方插件目录安装
 
-插件上架后，在 Obsidian 打开 **设置 → 第三方插件 → 浏览**，搜索 **PDF Read Copilot**，点击 **安装** 并 **启用**。目录里暂时搜不到时，可以先用下面的 GitHub Release 安装。
+插件上架后，在 Obsidian 打开 **设置 → 第三方插件 → 浏览**，搜索 **ReadCopilot**，点击 **安装** 并 **启用**。目录里暂时搜不到时，可以先用下面的 GitHub Release 安装。
 
 ### 从 GitHub 安装
 
-1. 从 [0.1.0 发布页](https://github.com/GeonMoo/ReadCopilot/releases/tag/0.1.0) 下载 `main.js`、`manifest.json` 和 `styles.css`。
+1. 从 [0.1.1 发布页](https://github.com/GeonMoo/ReadCopilot/releases/tag/0.1.1) 下载 `main.js`、`manifest.json` 和 `styles.css`。
 2. 将三个文件放进 `<Vault>/.obsidian/plugins/pdf-contextual-annotation-agent/`。如果 Vault 使用了自定义配置目录，请用该目录代替 `.obsidian`。
-3. 重新加载 Obsidian，打开 **设置 → 第三方插件**，按需关闭安全模式（Restricted mode），然后启用 **PDF Read Copilot**。
+3. 重新加载 Obsidian，打开 **设置 → 第三方插件**，按需关闭安全模式（Restricted mode），然后启用 **ReadCopilot**。
 
 ### 从源码构建
 
@@ -33,7 +33,7 @@
 
 ## 开始使用
 
-1. 在命令面板运行 **PDF Read Copilot: Open document**，或在文件列表右键文档并选择 **Open in ReadCopilot**。左侧工具栏的 **ReadCopilot: Open document** 也能搜索库内文件或打开网址。
+1. 在命令面板运行 **ReadCopilot: Open document**，或在文件列表右键文档并选择 **Open in ReadCopilot**。左侧工具栏的 **ReadCopilot: Open document** 也能搜索库内文件或打开网址。
 2. 选中文字，按 `U` 加下划线，或按 `H` 高亮。读 PDF 时也可以按 `R` 框选公式、图表或一段排版复杂的内容。
 3. 点击原文中的标记，在右侧跳到对应批注。配置 AI 后，可在批注的 **Conclusion** 查看解释，或右键标记选择 **Chat with this** 继续提问。
 
@@ -58,7 +58,7 @@
 
 ## 配置 AI
 
-进入 **设置 → PDF Read Copilot → Analysis mode**，选一种模式。
+进入 **设置 → ReadCopilot → Analysis mode**，选一种模式。
 
 | 模式 | 配置 |
 | --- | --- |
@@ -102,7 +102,7 @@
 
 ## 常见问题
 
-- **插件列表找不到 PDF Read Copilot**。核对插件目录名和安装步骤中的三个文件，再重新加载 Obsidian。
+- **插件列表找不到 ReadCopilot**。核对插件目录名和安装步骤中的三个文件，再重新加载 Obsidian。
 - **批注一直显示 Queued for analysis**。API 模式下核对请求地址、格式、模型和已保存的密钥。Harness 模式下检查 Obsidian 能否找到 CLI，以及 CLI 能否发出非交互请求。已保存的标注仍可从 Vault 找到。
 - **找不到 Profile note**。填写相对于 Vault 根目录的路径，例如 `Research/Agent Profile.md`。
 

@@ -230,13 +230,10 @@ export class OwnedPdfSurfaceAdapter implements PdfSurfaceAdapter {
     target.dataset.pdfAgentAnchor = "temporary";
     target.setAttribute("aria-hidden", "true");
     target.tabIndex = -1;
-    target.style.position = "absolute";
     target.style.left = `${viewport.left}px`;
     target.style.top = `${viewport.top}px`;
     target.style.width = `${Math.max(1, viewport.width)}px`;
     target.style.height = `${Math.max(1, viewport.height)}px`;
-    target.style.opacity = "0";
-    target.style.pointerEvents = "none";
     descriptor.overlayLayer.appendChild(target);
     try {
       target.scrollIntoView({ block: "center", inline: "center" });

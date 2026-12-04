@@ -1,4 +1,4 @@
-# PDF Read Copilot
+# ReadCopilot
 
 [简体中文](README-zh.md)
 
@@ -8,17 +8,17 @@ Read and annotate documents in Obsidian with highlights, underlines, and region 
 
 ## Installation
 
-Version `0.1.0` requires Obsidian Desktop `1.11.4` or later.
+Version `0.1.1` requires Obsidian Desktop `1.11.4` or later.
 
 ### Community plugins
 
-Once PDF Read Copilot is listed, open **Settings → Community plugins → Browse**, search for **PDF Read Copilot**, then select **Install** and **Enable**. While the listing is unavailable, install from the GitHub release below.
+Once ReadCopilot is listed, open **Settings → Community plugins → Browse**, search for **ReadCopilot**, then select **Install** and **Enable**. While the listing is unavailable, install from the GitHub release below.
 
 ### Install from GitHub
 
-1. Download `main.js`, `manifest.json`, and `styles.css` from the [0.1.0 release](https://github.com/GeonMoo/ReadCopilot/releases/tag/0.1.0).
+1. Download `main.js`, `manifest.json`, and `styles.css` from the [0.1.1 release](https://github.com/GeonMoo/ReadCopilot/releases/tag/0.1.1).
 2. Put the three files in `<Vault>/.obsidian/plugins/pdf-contextual-annotation-agent/`. If your vault uses a custom configuration directory, use it in place of `.obsidian`.
-3. Reload Obsidian. Open **Settings → Community plugins**, turn off **Restricted mode** if enabled, and enable **PDF Read Copilot**.
+3. Reload Obsidian. Open **Settings → Community plugins**, turn off **Restricted mode** if enabled, and enable **ReadCopilot**.
 
 ### Build from source
 
@@ -33,7 +33,7 @@ Once PDF Read Copilot is listed, open **Settings → Community plugins → Brows
 
 ## Getting started
 
-1. Run **PDF Read Copilot: Open document** from the command palette, or right-click a document in the file explorer and choose **Open in ReadCopilot**. The **ReadCopilot: Open document** button in the left ribbon can also find files in your vault or open a URL.
+1. Run **ReadCopilot: Open document** from the command palette, or right-click a document in the file explorer and choose **Open in ReadCopilot**. The **ReadCopilot: Open document** button in the left ribbon can also find files in your vault or open a URL.
 2. Select text and press `U` to underline it or `H` to highlight it. In a PDF, press `R` to capture a region around a formula, figure, or complex layout.
 3. Click a mark in the document to jump to its annotation in the sidebar. Once AI is configured, open **Conclusion** for an explanation, or right-click the mark and select **Chat with this** to ask a follow-up question.
 
@@ -58,7 +58,7 @@ ReadCopilot saves annotations to your vault before requesting an AI explanation.
 
 ## AI setup
 
-Go to **Settings → PDF Read Copilot → Analysis mode** and choose a mode.
+Go to **Settings → ReadCopilot → Analysis mode** and choose a mode.
 
 | Mode | Setup |
 | --- | --- |
@@ -102,7 +102,7 @@ Local reading and annotation work without an AI account. AI features may require
 
 ## Troubleshooting
 
-- **PDF Read Copilot is missing from the plugin list.** Check the plugin directory name and the three installation files, then reload Obsidian.
+- **ReadCopilot is missing from the plugin list.** Check the plugin directory name and the three installation files, then reload Obsidian.
 - **An annotation stays on Queued for analysis.** In API mode, check the endpoint, API format, model, and saved key. In Harness mode, check that Obsidian can find the CLI and that the CLI can complete a non-interactive request. Saved annotations are still available in the vault.
 - **The profile note is missing.** Enter a path relative to your vault, such as `Research/Agent Profile.md`.
 
