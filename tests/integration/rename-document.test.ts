@@ -157,8 +157,11 @@ function htmlDocument(tags: Readonly<Record<string, readonly string[]>>): Docume
     }
   };
   return {
-    createElement: () => ({ content }),
-    createRange: () => ({ selectNodeContents: () => undefined, createContextualFragment: () => content })
+    defaultView: {
+      DOMParser: class {
+        parseFromString() { return { ...content, body: content }; }
+      }
+    }
   } as unknown as Document;
 }
 

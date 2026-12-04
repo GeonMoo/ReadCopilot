@@ -14,20 +14,18 @@ const MATH_TAGS = new Set([
 const NON_READING_CONTENT = "aside, audio, base, button, canvas, dialog, embed, form, iframe, input, link, meta, nav, noscript, object, " +
   "script, select, style, svg, template, textarea, title, video, .katex-html, [hidden], [aria-hidden='true'], [role='dialog']";
 
-function parseInertHtml(owner: Document, html: string): DocumentFragment {
-  // Parse in the template's inert document and only render newly created, allowlisted nodes.
-  const content = owner.createElement("template").content;
-  const range = owner.createRange();
-  range.selectNodeContents(content);
-  return range.createContextualFragment(html);
+function parseInertHtml(owner: Document, html: string): Document {
+  // The parsed document stays detached. Only allowlisted nodes are rebuilt in the reader.
+  const Parser = owner.defaultView?.DOMParser ?? DOMParser;
+  return new Parser().parseFromString(html, "text/html");
 }
 
 export function htmlNamingEvidence(owner: Document, html: string) {
-  const fragment = parseInertHtml(owner, html);
-  const meta = (key: string) => Array.from(fragment.querySelectorAll(`meta[name="${key}" i], meta[property="${key}" i]`),
+  const parsed = parseInertHtml(owner, html);
+  const meta = (key: string) => Array.from(parsed.querySelectorAll(`meta[name="${key}" i], meta[property="${key}" i]`),
     (element) => element.getAttribute("content")?.trim()).filter((value): value is string => Boolean(value));
-  const content = fragment.querySelector("main, [role='main']") ?? fragment.querySelector("article") ?? fragment;
-  const title = meta("citation_title")[0] ?? meta("og:title")[0] ?? fragment.querySelector("title")?.textContent?.trim()
+  const content = parsed.querySelector("main, [role='main']") ?? parsed.querySelector("article") ?? parsed.body;
+  const title = meta("citation_title")[0] ?? meta("og:title")[0] ?? parsed.querySelector("title")?.textContent?.trim()
     ?? content.querySelector("h1")?.textContent?.trim();
   const citationAuthors = meta("citation_author");
   const author = citationAuthors.length ? citationAuthors : meta("author")[0] ?? meta("dc.creator")[0];
@@ -44,8 +42,8 @@ export function renderHtmlPreview(
   sourcePath: string,
   sourceUrl?: string
 ): void {
-  const fragment = parseInertHtml(container.ownerDocument, html);
-  const content = fragment.querySelector("main, [role='main']") ?? fragment;
+  const parsed = parseInertHtml(container.ownerDocument, html);
+  const content = parsed.querySelector("main, [role='main']") ?? parsed.body;
   const folder = sourcePath.slice(0, sourcePath.lastIndexOf("/") + 1);
   content.querySelectorAll(NON_READING_CONTENT).forEach((element) => element.remove());
 
