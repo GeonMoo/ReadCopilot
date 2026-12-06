@@ -52,7 +52,7 @@
 | 在线 PDF、HTML | 使用 **Open URL document** 打开公开的 HTTP(S) 链接。Vault 会生成只保存网址的 `.readlink` 文件，重新打开时加载原文并恢复已保存的批注。 |
 
 - **快速标注**。工具栏可选下划线、高亮和颜色。在 PDF 工作台按 `1`–`5` 切换配色，`C` 回到光标模式，`D` 切换拖动，`T` 开关批注栏。快捷键可以在插件设置的 **Hotkeys** 修改。
-- **导出笔记**。桌面版 PDF 工作台的 **Export reading notes as Markdown** 会按页码和位置汇总摘录、框选截图、Conclusion 和追加笔记。分享 `reading-notes.md` 时一起保留同目录下的 `captures/`，其中存放导出引用的截图。
+- **导出笔记**。桌面版 PDF 工作台的下载菜单提供 **Annotations and conclusions (Markdown)**，按页码和位置汇总摘录、框选截图、结论及附录。**Analysis article (AI, Markdown)** 使用当前配置的 AI 撰写中文论文精读，正文引用可跳到页码、摘录和截图。分享包含截图的导出时，请将 Markdown 文件和同目录下的 `captures/` 一起保留。
 - **整理文件名**。右键文档选择 **Renamed with ReadCopilot**，按 `title_year_author` 格式在原目录重命名。元数据缺项时，会用已配置的 AI 服务从文档开头提取信息。
 - **从文件列表打开 PDF**。在插件设置开启 **Open PDFs on single click** 后，单击 PDF 即可在工作台打开。该选项默认关闭。
 

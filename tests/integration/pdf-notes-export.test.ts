@@ -38,3 +38,42 @@ it("exports annotations in reading order with their conclusions and portable reg
     await rm(parent, { recursive: true, force: true });
   }
 });
+
+it("exports an analysis article with verifiable citations and rejects ungrounded output", async () => {
+  const parent = await mkdtemp(join(tmpdir(), "pdf-article-test-"));
+  try {
+    const entry = { rects: [], annotationCreatedAt: "2026-11-30", status: "PERSISTED", freshnessDepth: 0 } as const;
+    const entries: WorkbenchAnnotationViewModel[] = [
+      { ...entry, annotationId: "figure", page: 5, type: "region", analysisMarkdown: "Compare the two curves." },
+      { ...entry, annotationId: "quote", page: 2, type: "text", selectedText: "The [source] claim." }
+    ];
+    const png = Uint8Array.from([137, 80, 78, 71]);
+    const readCapture = vi.fn(async () => png.buffer);
+    const generateArticle = vi.fn(async (_system: string, _evidence: string) =>
+      "```markdown\n# 为什么要改变这个假设？\n\n核心假设 [[A1]]。对照见 [[A2]]。再次核对 [[A1]]。\n```");
+    const path = await writePdfNotes(parent, "Paper.pdf", entries, readCapture, generateArticle);
+    expect(path).toMatch(/analysis-article\.md$/);
+    expect(generateArticle.mock.calls[0]?.[0]).toContain("局限");
+    expect(JSON.parse(generateArticle.mock.calls[0]![1])).toEqual({
+      document: "Paper.pdf",
+      evidence: [
+        { id: "A1", location: "第 2 页", excerpt: "The [source] claim." },
+        { id: "A2", location: "第 5 页", conclusion: "Compare the two curves.", capture: "captures/page-5-2.png" }
+      ]
+    });
+    const markdown = await readFile(path, "utf8");
+    expect(markdown).toContain("核心假设 [A1 · 第 2 页](#a1)。对照见 [A2 · 第 5 页](#a2)。");
+    expect(markdown.match(/^### A1$/gm)).toHaveLength(1);
+    expect(markdown).toContain("> The \\[source\\] claim.");
+    expect(markdown).toContain("![第 5 页框选截图](captures/page-5-2.png)");
+    expect(await readFile(join(dirname(path), "captures", "page-5-2.png"))).toEqual(Buffer.from(png));
+    const completed = await readdir(parent);
+    await expect(writePdfNotes(parent, "Paper.pdf", entries, readCapture, async () => "# Draft\n\n[[A9]]"))
+      .rejects.toThrow("unknown annotation (A9)");
+    await expect(writePdfNotes(parent, "Paper.pdf", entries, readCapture, async () => "# Draft"))
+      .rejects.toThrow("did not cite any annotations");
+    expect(await readdir(parent)).toEqual(completed);
+  } finally {
+    await rm(parent, { recursive: true, force: true });
+  }
+});

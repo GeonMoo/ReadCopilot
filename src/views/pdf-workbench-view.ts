@@ -2,6 +2,8 @@ import { ButtonComponent, Component, DropdownComponent, FileView, MarkdownRender
 import { AgentOrchestrator } from "../analysis/agent-orchestrator";
 import { askAboutAnnotation } from "../analysis/annotation-chat";
 import { searchPdfText } from "../analysis/pdf-chat-search";
+import { ProviderClient } from "../analysis/provider/provider-client";
+import { createProviderConfig } from "../analysis/provider/provider-config";
 import { splitConclusion } from "../analysis/conclusion-appendix";
 import type PdfContextualAnnotationPlugin from "../main";
 import { OwnedPdfSurfaceAdapter } from "../integration/pdf/owned-pdf-view";
@@ -99,7 +101,7 @@ export class PdfWorkbenchView extends FileView implements HoverParent {
   private pageCount = 0;
   private readerResize: ResizeObserver | null = null;
   private textMark = DEFAULT_TEXT_MARK;
-  private annotationMenu: Menu | null = null;
+  private actionMenu: Menu | null = null;
   private annotationModal: Modal | null = null;
   private readonly annotationChats = new Map<string, AnnotationConversation>();
   private readonly hotkeyButtons = new Map<WorkbenchAction, HTMLButtonElement>();
@@ -177,14 +179,14 @@ export class PdfWorkbenchView extends FileView implements HoverParent {
     });
     const { updateSplitter, showSidebar } = this.addSidebarControls(toolbar, side);
     if (Platform.isDesktopApp) {
+      const label = "Export reading notes";
       const exportButton = toolbar.createEl("button", {
-        cls: "pdf-agent-tool",
-        attr: { type: "button", "aria-label": "Export reading notes as Markdown" }
+        cls: "pdf-agent-tool", attr: { type: "button", "aria-label": label, "aria-haspopup": "menu", "aria-expanded": "false" }
       });
       setIcon(exportButton, "download");
-      this.registerDomEvent(exportButton, "click", () => {
-        exportButton.disabled = true;
-        void this.exportNotes().catch(notifyWorkbenchFailure).finally(() => { exportButton.disabled = false; });
+      setTooltip(exportButton, label, { placement: "bottom" });
+      this.registerDomEvent(exportButton, "click", (event) => {
+        this.showExportMenu(event, exportButton);
       });
     }
     const sidebarHeader = side.createDiv("pdf-agent-sidebar-header");
@@ -328,7 +330,7 @@ export class PdfWorkbenchView extends FileView implements HoverParent {
         row = this.notes.querySelector<HTMLElement>(selector);
       }
       if (!row) return;
-      this.annotationMenu?.hide();
+      this.actionMenu?.hide();
       showSidebar();
       const conclusion = this.conclusions.get(id);
       if (conclusion) conclusion.details.open = true;
@@ -460,7 +462,7 @@ export class PdfWorkbenchView extends FileView implements HoverParent {
     this.fileLoading?.abort();
     this.fileLoading = null;
     this.controller = null;
-    this.annotationMenu?.hide();
+    this.actionMenu?.hide();
     this.annotationModal?.close();
     this.annotationChats.clear();
     this.interactions?.resetMode();
@@ -498,12 +500,34 @@ export class PdfWorkbenchView extends FileView implements HoverParent {
     this.readerResize?.disconnect();
   }
 
-  private async exportNotes(): Promise<void> {
+  private showExportMenu(event: MouseEvent, button: HTMLButtonElement): void {
+    this.actionMenu?.hide();
+    const menu = Menu.forEvent(event).setUseNativeMenu(false);
+    this.actionMenu = menu;
+    button.setAttribute("aria-expanded", "true");
+    menu.onHide(() => {
+      this.actionMenu = null;
+      button.setAttribute("aria-expanded", "false");
+    });
+    const runExport = (article: boolean) => {
+      button.disabled = true;
+      const signal = article ? this.fileLoading?.signal : undefined;
+      void this.exportNotes(article, signal).catch((error: unknown) => {
+        if (!signal?.aborted) notifyWorkbenchFailure(error);
+      }).finally(() => { button.disabled = false; });
+    };
+    menu.addItem((item) => item.setTitle("Annotations and conclusions (Markdown)").setIcon("list").onClick(() => runExport(false)));
+    menu.addItem((item) => item.setTitle("Analysis article (AI, Markdown)").setIcon("file-text").onClick(() => runExport(true)));
+    const bounds = button.getBoundingClientRect();
+    menu.showAtPosition({ x: bounds.left, y: bounds.bottom }, button.ownerDocument);
+  }
+
+  private async exportNotes(article: boolean, signal?: AbortSignal): Promise<void> {
     if (!Platform.isDesktopApp) return;
     const state = this.controller?.getState();
     const source = this.surface.getCurrentSource?.();
     if (!source || state?.pdfHash !== source.hash || !state.annotations.length) {
-      new Notice("Open a document with annotations to export reading notes.");
+      new Notice("Open a document with annotations to export annotations and conclusions.");
       return;
     }
     const { remote, shell } = require("electron") as {
@@ -517,14 +541,27 @@ export class PdfWorkbenchView extends FileView implements HoverParent {
       shell: { showItemInFolder(path: string): void };
     };
     const { canceled, filePaths } = await remote.dialog.showOpenDialog(remote.getCurrentWindow(), {
-      title: "Choose a folder for reading notes", properties: ["openDirectory"]
+      title: article ? "Choose a folder for the analysis article" : "Choose a folder for reading notes", properties: ["openDirectory"]
     });
     const [folder] = filePaths;
-    if (canceled || !folder) return;
-    const { annotationsRoot } = this.plugin.settings;
+    if (canceled || !folder || signal?.aborted) return;
+    const { settings } = this.plugin;
+    const { annotationsRoot } = settings;
     const filename = source.path.split("/").pop() ?? "PDF";
-    const path = await writePdfNotes(folder, filename, state.annotations, (id) => this.readAnnotationCapture(annotationsRoot, source.hash, id));
-    new Notice(`Reading notes exported to ${path}`, 7000);
+    const generateArticle = article ? async (system: string, evidence: string) => {
+      signal?.throwIfAborted();
+      new Notice("Generating analysis article…");
+      const config = createProviderConfig(settings);
+      const apiKey = config.harness ? null : await this.plugin.secrets.getProviderApiKey(config.providerId);
+      const markdown = await new ProviderClient({ config, apiKey }).completeKnowledgePrompt(
+        system, evidence, signal ?? new AbortController().signal
+      );
+      signal?.throwIfAborted();
+      return markdown;
+    } : undefined;
+    const path = await writePdfNotes(folder, filename, state.annotations,
+      (id) => this.readAnnotationCapture(annotationsRoot, source.hash, id), generateArticle);
+    new Notice(`${article ? "Analysis article" : "Annotations and conclusions"} exported to ${path}`, 7000);
     shell.showItemInFolder(path);
   }
 
@@ -990,10 +1027,10 @@ export class PdfWorkbenchView extends FileView implements HoverParent {
 
     event.preventDefault();
     event.stopPropagation();
-    this.annotationMenu?.hide();
+    this.actionMenu?.hide();
     const menu = Menu.forEvent(event).setUseNativeMenu(false);
-    this.annotationMenu = menu;
-    menu.onHide(() => { this.annotationMenu = null; });
+    this.actionMenu = menu;
+    menu.onHide(() => { this.actionMenu = null; });
     const clipboard = overlay.ownerDocument.defaultView?.navigator.clipboard;
     const { annotationId, selectedText } = annotation;
     const pdfHash = state?.pdfHash;

@@ -52,7 +52,7 @@ ReadCopilot saves annotations to your vault before requesting an AI explanation.
 | Online PDF and HTML | Run **Open URL document** with a public HTTP(S) URL. The vault saves a `.readlink` file containing the URL. Reopen it to load the document and restore saved annotations. |
 
 - **Keyboard shortcuts.** Press `1`–`5` to choose an annotation color, `C` for the cursor, `D` to switch to panning, or `T` to toggle the annotation sidebar in the PDF workbench. Change the bindings under **Hotkeys** in the plugin settings.
-- **Export reading notes.** In the desktop PDF workbench, **Export reading notes as Markdown** collects excerpts, region captures, Conclusions, and appended notes in page order. When sharing `reading-notes.md`, include the adjacent `captures/` folder if the export references screenshots.
+- **Export reading notes.** In the desktop PDF workbench, the download menu offers **Annotations and conclusions (Markdown)** for a page-ordered export of excerpts, captures, conclusions, and appendices. **Analysis article (AI, Markdown)** uses the configured AI to write a Chinese paper analysis with links to cited excerpts, pages, and screenshots. When sharing an export that includes screenshots, keep the adjacent `captures/` folder with the Markdown file.
 - **Rename documents.** Right-click a document and choose **Renamed with ReadCopilot** to rename it in place using the `title_year_author` format. When metadata is missing, the configured AI service extracts it from the beginning of the document.
 - **Open PDFs from the file explorer.** Enable **Open PDFs on single click** to open PDFs in the workbench with one click. The option is off by default.
 
