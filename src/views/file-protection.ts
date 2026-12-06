@@ -58,7 +58,7 @@ export class FileProtection {
 
 export function renderFileRisk(row: HTMLElement, risk: FileRisk | undefined): void {
   const badge = row.querySelector<HTMLElement>(":scope > .pdf-agent-file-risk");
-  if (!risk) {
+  if (!risk || risk === "linked") {
     badge?.remove();
     return;
   }

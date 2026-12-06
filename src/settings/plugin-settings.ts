@@ -47,6 +47,7 @@ export interface PdfContextualAnnotationSettings {
   readonly profileNotePath: string;
   readonly textMark: TextMark;
   readonly openPdfFromFileExplorer: boolean;
+  readonly mappedFolders: readonly string[];
   readonly searchFullDocumentByDefault: boolean;
   readonly hotkeys: WorkbenchHotkeys;
   readonly contextBudget: ContextBudget;
@@ -63,6 +64,7 @@ export const DEFAULT_SETTINGS: PdfContextualAnnotationSettings = {
   profileNotePath: "Agent Profile.md",
   textMark: DEFAULT_TEXT_MARK,
   openPdfFromFileExplorer: false,
+  mappedFolders: [],
   searchFullDocumentByDefault: false,
   hotkeys: normalizeWorkbenchHotkeys(undefined),
   contextBudget: { minimumTokens: 0 },
@@ -209,6 +211,8 @@ export function normalizeSettings(settings: PdfContextualAnnotationSettings): Pd
     profileNotePath: normalizeProfileNotePath(settings.profileNotePath),
     textMark: normalizeTextMark(settings.textMark),
     openPdfFromFileExplorer: settings.openPdfFromFileExplorer === true,
+    mappedFolders: Array.isArray(settings.mappedFolders)
+      ? [...new Set(settings.mappedFolders.filter((path) => typeof path === "string"))] : [],
     searchFullDocumentByDefault: settings.searchFullDocumentByDefault === true,
     hotkeys: normalizeWorkbenchHotkeys(settings.hotkeys),
     contextBudget: normalizeContextBudget(settings.contextBudget),

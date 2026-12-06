@@ -39,29 +39,34 @@
   --pdf-agent-badge-color: var(--color-green);
 }
 
-.pdf-agent-file-risk {
-  --pdf-agent-risk-color: var(--color-blue);
+.pdf-agent-file-risk,
+.pdf-agent-file-read {
   flex: none;
   align-self: center;
   margin-inline-start: var(--size-4-1);
   padding: 0 var(--size-4-1);
   border-radius: var(--radius-s);
-  background: color-mix(in srgb, var(--pdf-agent-risk-color) 16%, transparent);
+  background: color-mix(in srgb, var(--pdf-agent-tag-color) 16%, transparent);
   color: var(--text-normal);
   font-size: var(--font-ui-smaller);
   line-height: 1.4;
 }
 
+.pdf-agent-file-read {
+  --pdf-agent-tag-color: var(--color-green);
+  color: color-mix(in srgb, var(--pdf-agent-tag-color) 45%, var(--text-normal));
+}
+
 .pdf-agent-file-risk[data-risk="managed"] {
-  --pdf-agent-risk-color: var(--color-orange);
+  --pdf-agent-tag-color: var(--color-orange);
 }
 
 .pdf-agent-file-risk[data-risk="knowledge"] {
-  --pdf-agent-risk-color: var(--color-green);
+  --pdf-agent-tag-color: var(--color-green);
 }
 
 .pdf-agent-workbench {
-  --pdf-agent-sidebar-size: clamp(min(210px, 60%), var(--pdf-agent-sidebar-width, min(29%, 340px)), 60%);
+  --pdf-agent-sidebar-size: clamp(min(210px, 60%), var(--pdf-agent-sidebar-width, var(--pdf-agent-sidebar-default, min(29%, 340px))), 60%);
   --pdf-agent-sidebar-grip: var(--size-4-3);
   position: relative;
   display: grid;
@@ -198,6 +203,7 @@
 }
 
 .pdf-agent-reader {
+  grid-area: 2 / 1;
   min-width: 0;
   min-height: 0;
   overflow: auto;
@@ -207,7 +213,23 @@
   background: var(--background-secondary);
 }
 
+.pdf-agent-page-indicator:not([hidden]) {
+  grid-area: 2 / 1;
+  place-self: end center;
+  z-index: 5;
+  margin-block-end: var(--size-4-2);
+  padding: var(--size-4-1) var(--size-4-3);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  background: var(--background-primary);
+  color: var(--text-normal);
+  font-size: var(--font-ui-small);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
 .pdf-agent-annotation-track {
+  grid-area: 2 / 2;
   position: relative;
   inline-size: var(--size-4-4);
   background: var(--background-secondary);
@@ -327,9 +349,14 @@
 }
 
 .pdf-agent-text-layer {
-  z-index: 2;
+  z-index: 4;
   color: transparent;
   user-select: text;
+  pointer-events: none;
+}
+
+.pdf-agent-text-layer :is(span, br) {
+  pointer-events: auto;
 }
 
 .pdf-agent-text-run {
@@ -444,7 +471,7 @@
   pointer-events: none;
 }
 
-.pdf-agent-reader:is([data-pdf-agent-pan-mode="true"], [data-pdf-agent-region-mode="true"]) :is(.pdf-agent-text-layer, .pdf-agent-overlay) {
+.pdf-agent-reader:is([data-pdf-agent-pan-mode="true"], [data-pdf-agent-region-mode="true"]) :is(.pdf-agent-text-layer, .pdf-agent-text-layer *, .pdf-agent-overlay) {
   pointer-events: none;
   user-select: none;
 }
@@ -469,6 +496,7 @@
 
 .pdf-agent-sidebar-header {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--size-4-2);
   min-inline-size: 0;
   padding: var(--size-4-3);
@@ -550,9 +578,10 @@
 }
 
 .pdf-agent-annotation-glance {
+  grid-area: 1 / 1;
   position: relative;
-  block-size: var(--size-4-3);
-  margin-inline: var(--size-4-1);
+  z-index: 1;
+  pointer-events: none;
 }
 
 .pdf-agent-annotation-glance:empty {
@@ -564,17 +593,105 @@
   inset-inline-start: clamp(0px, calc(var(--pdf-agent-marker-position, 0%) - var(--size-4-1) + var(--pdf-agent-marker-offset, 0px)), calc(100% - var(--size-4-2)));
   inline-size: var(--size-4-2);
   block-size: 100%;
+  pointer-events: auto;
+}
+
+.pdf-agent-annotation-glance .pdf-agent-annotation-marker[hidden] {
+  display: none;
 }
 
 .pdf-agent-annotation-glance .pdf-agent-annotation-marker::after {
-  inset-block: 1px;
+  inset-block: calc(50% - 6px);
   inset-inline-start: 50%;
   inline-size: 1px;
   transform: translateX(-50%);
+  box-shadow: 0 0 0 1px var(--background-primary);
+  opacity: 0.92;
 }
 
 .pdf-agent-annotation-glance .pdf-agent-annotation-marker:is(:hover, :focus-visible)::after {
   inline-size: 2px;
+}
+
+.pdf-agent-sections {
+  position: relative;
+  min-inline-size: 0;
+}
+
+.pdf-agent-section-ruler {
+  overflow: clip;
+  overflow-clip-margin: 3px;
+}
+
+.pdf-agent-section-scale {
+  display: grid;
+  min-inline-size: 0;
+  transform-origin: left center;
+}
+
+.pdf-agent-section-track {
+  display: grid;
+  grid-area: 1 / 1;
+  min-inline-size: 0;
+}
+
+.pdf-agent-workbench button.pdf-agent-section-block {
+  --no-tooltip: true;
+  --section-color: var(--color-blue);
+  position: relative;
+  inline-size: 100%;
+  min-inline-size: 0;
+  block-size: var(--size-4-4);
+  min-block-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  cursor: pointer;
+}
+
+.pdf-agent-section-block::before {
+  content: "";
+  position: absolute;
+  inset: calc(50% - 3px) 0;
+  background: color-mix(in srgb, var(--section-color) 38%, var(--background-secondary));
+}
+
+.pdf-agent-section-block:first-child::before { border-start-start-radius: 3px; border-end-start-radius: 3px; }
+.pdf-agent-section-block:last-child::before { border-start-end-radius: 3px; border-end-end-radius: 3px; }
+
+.pdf-agent-workbench button.pdf-agent-section-block:nth-child(5n+1) { --section-color: var(--color-orange); }
+.pdf-agent-workbench button.pdf-agent-section-block:nth-child(5n+3) { --section-color: var(--color-purple); }
+.pdf-agent-workbench button.pdf-agent-section-block:nth-child(5n+4) { --section-color: var(--color-yellow); }
+.pdf-agent-workbench button.pdf-agent-section-block:nth-child(5n+5) { --section-color: var(--color-green); }
+
+.pdf-agent-section-block:is(:hover, :focus-visible)::before {
+  background: color-mix(in srgb, var(--section-color) 72%, var(--background-secondary));
+}
+
+.pdf-agent-sections[hidden],
+.pdf-agent-section-preview[hidden] {
+  display: none;
+}
+
+.pdf-agent-section-preview {
+  position: absolute;
+  z-index: 4;
+  inset: calc(100% + var(--size-4-1)) 0 auto;
+  padding: var(--size-4-2) var(--size-4-3);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  background: var(--background-primary);
+  box-shadow: var(--shadow-s);
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+@media (pointer: coarse) {
+  .pdf-agent-workbench button.pdf-agent-section-block {
+    block-size: 44px;
+  }
 }
 
 .pdf-agent-search-row {
@@ -818,49 +935,231 @@
   outline-offset: 2px;
 }
 
-.pdf-agent-chat-context,
-.pdf-agent-chat-status {
-  color: var(--text-muted);
+.pdf-agent-workbench.pdf-agent-chat-open {
+  --pdf-agent-sidebar-default: min(40%, 520px);
 }
 
-.pdf-agent-chat-status:empty,
-.pdf-agent-chat-transcript:empty {
+.pdf-agent-chat-open .pdf-agent-search-row,
+.pdf-agent-chat-open .pdf-agent-sidebar-actions,
+.pdf-agent-chat-status:empty {
   display: none;
 }
 
-.modal.pdf-agent-chat-modal {
+.pdf-agent-chat-panel:not([hidden]) {
+  position: relative;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  min-inline-size: 0;
+  min-block-size: 0;
+  overflow: auto;
+}
+
+.pdf-agent-chat-header {
+  position: relative;
+  z-index: 2;
   display: flex;
-  flex-direction: column;
-  box-sizing: border-box;
-  max-block-size: 61.8vh;
-  max-block-size: 61.8dvh;
+  align-items: flex-start;
+  gap: var(--size-4-2);
+  padding: var(--size-4-2) var(--size-4-3);
+  border-block-end: 1px solid var(--background-modifier-border);
+}
+
+.pdf-agent-chat-navigation {
+  flex: none;
+  margin-inline-start: auto;
+}
+
+.pdf-agent-chat-navigation > summary {
+  display: grid;
+  place-items: center;
+  inline-size: var(--size-4-8);
+  block-size: var(--size-4-8);
+  border-radius: var(--radius-s);
+  cursor: pointer;
+  list-style: none;
+  color: var(--text-muted);
+}
+
+@media (hover: hover) {
+  .pdf-agent-chat-panel:not(:hover) .pdf-agent-chat-navigation:not([open], :focus-within) > summary {
+    opacity: 0;
+  }
+}
+
+@media (pointer: coarse) {
+  .pdf-agent-chat-navigation > summary {
+    min-inline-size: 44px;
+    min-block-size: 44px;
+  }
+}
+
+.pdf-agent-chat-navigation > summary:is(:hover, :focus-visible),
+.pdf-agent-chat-navigation[open] > summary {
+  color: var(--text-normal);
+  background: var(--background-modifier-hover);
+}
+
+.pdf-agent-chat-questions {
+  position: absolute;
+  inset-block-start: 100%;
+  inset-inline: var(--size-4-3);
+  margin-inline-start: auto;
+  inline-size: min(26rem, calc(100% - 2 * var(--size-4-3)));
+  max-block-size: min(45vh, 20rem);
+  display: grid;
+  gap: var(--size-4-1);
+  padding: var(--size-4-1);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  background: var(--background-primary);
+  box-shadow: var(--shadow-s);
+}
+
+.pdf-agent-chat-panel .pdf-agent-chat-questions button {
+  display: block;
+  block-size: auto;
+  padding: var(--size-4-2);
+  text-align: start;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: transparent;
+  box-shadow: none;
+}
+
+.pdf-agent-chat-questions button > span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   overflow: hidden;
 }
 
-.pdf-agent-chat-modal .modal-title {
-  flex: none;
+.pdf-agent-chat-panel .pdf-agent-chat-questions button:is(:hover, :focus-visible) {
+  background: var(--background-modifier-hover);
 }
 
-.pdf-agent-chat-modal .modal-content {
-  display: flex;
-  flex-direction: column;
-  min-block-size: 0;
-  overflow: auto;
+.pdf-agent-chat-questions button:is(:hover, :focus-visible) > span {
+  display: block;
 }
 
-.pdf-agent-chat-modal :is(.pdf-agent-chat-context, form, .pdf-agent-chat-save) {
-  flex: none;
+.pdf-agent-chat-context,
+.pdf-agent-chat-status {
+  margin: 0;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
 }
 
-.pdf-agent-chat-modal .pdf-agent-conclusion-editor {
-  max-block-size: 18vh;
+.pdf-agent-chat-context {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+
+.pdf-agent-chat-status-waiting {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .pdf-agent-chat-transcript {
-  min-block-size: 0;
+  min-inline-size: 0;
   overflow: auto;
   overscroll-behavior: contain;
-  margin-bottom: var(--size-4-3);
+  container-type: size;
+  padding: 0 var(--size-4-3);
+  font-size: var(--font-ui-medium);
+}
+
+.pdf-agent-chat-transcript,
+.pdf-agent-sidebar-results .pdf-agent-conclusion-content {
+  user-select: text;
+}
+
+.pdf-agent-chat-panel .pdf-agent-chat-ask-selection {
+  position: absolute;
+  z-index: 3;
+  left: var(--pdf-agent-selection-left, 0);
+  top: var(--pdf-agent-selection-top, 0);
+  max-inline-size: calc(100% - var(--size-4-4));
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  background: var(--background-primary-alt);
+  color: var(--text-normal);
+  box-shadow: var(--shadow-s);
+}
+
+.pdf-agent-chat-panel .pdf-agent-chat-ask-selection[hidden] {
+  display: none;
+}
+
+.pdf-agent-chat-panel .pdf-agent-chat-ask-selection:hover {
+  background: var(--background-secondary);
+}
+
+.pdf-agent-chat-reference:not([hidden]) {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--size-4-2);
+  margin-block-end: var(--size-4-2);
+  padding: var(--size-4-1) var(--size-4-2);
+  border-inline-start: var(--size-2-1) solid var(--interactive-accent);
+  border-radius: var(--radius-s);
+  background: var(--background-secondary);
+}
+
+.pdf-agent-chat-reference-text {
+  flex: 1;
+  min-inline-size: 0;
+  max-block-size: 3lh;
+  overflow: auto;
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text-muted);
+}
+
+.pdf-agent-chat-turn-reference {
+  margin-block-end: var(--size-4-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+  font-weight: var(--font-normal);
+}
+
+.pdf-agent-chat-composer {
+  padding: var(--size-4-2) var(--size-4-3);
+  /* The floating Obsidian status bar overlaps the bottom of the workbench. */
+  padding-block-end: calc(var(--size-4-2) + var(--size-4-8));
+  border-block-start: 1px solid var(--background-modifier-border);
+}
+
+.pdf-agent-chat-composer .pdf-agent-conclusion-editor {
+  max-block-size: 18vh;
+  field-sizing: fixed;
+}
+
+.pdf-agent-chat-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--size-4-2);
+  align-items: center;
+  margin-block-start: var(--size-4-2);
+}
+
+.pdf-agent-chat-actions button {
+  margin-inline-start: auto;
+}
+
+.pdf-agent-chat-panel :is(button, summary, textarea, input, .pdf-agent-chat-transcript, .pdf-agent-chat-question):focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: -2px;
 }
 
 .pdf-agent-chat-save:not([hidden]) {
@@ -885,15 +1184,90 @@
 }
 
 .pdf-agent-chat-turn {
+  display: flow-root;
   overflow-wrap: anywhere;
-  margin-bottom: var(--size-4-3);
-  padding: var(--size-4-2);
   border-bottom: 1px solid var(--background-modifier-border);
 }
 
+.pdf-agent-chat-sticky-question {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  padding-block: var(--size-4-3) var(--size-4-2);
+  background: var(--background-primary);
+}
+
 .pdf-agent-chat-question {
+  max-block-size: min(6lh, 44cqb);
+  overflow: auto;
+  margin: 0;
+  margin-inline-start: var(--size-4-4);
+  padding: var(--size-4-2) var(--size-4-3);
+  border-inline-start: var(--size-2-1) solid var(--interactive-accent);
+  border-radius: var(--radius-m);
+  background: var(--background-secondary);
   font-weight: var(--font-semibold);
   white-space: pre-wrap;
+}
+
+.pdf-agent-chat-answer {
+  display: flow-root;
+  padding-block: var(--size-4-1) var(--size-4-6);
+  padding-inline: var(--size-4-2);
+}
+
+.pdf-agent-chat-waiting {
+  margin-inline-start: var(--size-4-2);
+  padding: var(--size-4-3);
+  border: 1px solid var(--background-modifier-border);
+  border-inline-start: var(--size-2-1) solid var(--interactive-accent);
+  border-radius: var(--radius-m);
+  background: var(--background-secondary);
+  white-space: normal;
+}
+
+.pdf-agent-chat-activity {
+  display: flex;
+  align-items: center;
+  gap: var(--size-4-2);
+  color: var(--text-accent);
+  font-weight: var(--font-semibold);
+}
+
+.pdf-agent-chat-spark {
+  display: inline-flex;
+  animation: pdf-agent-chat-spark 1.6s ease-in-out infinite alternate;
+}
+
+@keyframes pdf-agent-chat-spark {
+  from { opacity: 0.55; }
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pdf-agent-chat-spark { animation: none; }
+}
+
+.pdf-agent-chat-preview {
+  margin-block-start: var(--size-4-2);
+  padding-block-start: var(--size-4-2);
+  border-block-start: 1px solid var(--background-modifier-border);
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+}
+
+.pdf-agent-chat-preview-source {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  margin-block-end: var(--size-4-1);
+}
+
+.pdf-agent-chat-preview-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  min-block-size: 3lh;
 }
 
 .pdf-agent-conclusion-content {
@@ -965,6 +1339,10 @@
     border-top: 1px solid var(--background-modifier-border);
   }
 
+  .pdf-agent-workbench.pdf-agent-chat-open:not(.pdf-agent-sidebar-collapsed) {
+    grid-template-rows: minmax(0, 1fr) minmax(0, 60%);
+  }
+
   .pdf-agent-workbench.pdf-agent-sidebar-collapsed {
     grid-template-rows: minmax(0, 1fr);
   }
@@ -1032,7 +1410,8 @@
 
   .pdf-agent-workbench :is(button.pdf-agent-tool, .pdf-agent-custom-color, button.pdf-agent-note-link, button.pdf-agent-note-toggle, .pdf-agent-search-row select, .pdf-agent-search input, .pdf-agent-analysis-retry button),
   .pdf-agent-version-links :is(a, button),
-  .pdf-agent-annotation-modal button {
+  .pdf-agent-annotation-modal button,
+  .pdf-agent-chat-panel :is(button, label) {
     min-width: 44px;
     min-height: 44px;
   }
@@ -1129,5 +1508,76 @@
   .pdf-agent-activity-grid {
     grid-template-columns: repeat(12, minmax(var(--size-4-3), 1fr));
     flex: 1;
+  }
+}
+
+.pdf-agent-locate-document {
+  align-self: center;
+  flex: none;
+  margin-inline: var(--size-4-1);
+}
+
+.pdf-agent-recent-reading {
+  padding: var(--size-4-3);
+  overflow: auto;
+}
+
+.pdf-agent-recent-reading h2 {
+  margin: 0 0 var(--size-4-2);
+  font-size: var(--font-ui-small);
+  font-weight: var(--font-semibold);
+  color: var(--text-muted);
+}
+
+.pdf-agent-recent-reading ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.pdf-agent-recent-reading button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--size-4-2);
+  width: 100%;
+  min-width: 0;
+  min-height: var(--input-height);
+  padding: var(--size-4-1) var(--size-4-2);
+  background: transparent;
+  box-shadow: none;
+  text-align: start;
+  font-size: var(--font-ui-small);
+}
+
+.pdf-agent-recent-reading button:is(:hover, :focus-visible) {
+  background: var(--background-modifier-hover);
+}
+
+.pdf-agent-recent-reading button span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pdf-agent-recent-empty,
+.pdf-agent-recent-position {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+
+.pdf-agent-recent-position {
+  flex: none;
+}
+
+@media (pointer: coarse) {
+  .pdf-agent-locate-document,
+  .pdf-agent-recent-reading button {
+    min-height: 44px;
+  }
+
+  .pdf-agent-locate-document {
+    min-width: 44px;
   }
 }

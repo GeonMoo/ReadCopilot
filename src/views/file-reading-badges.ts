@@ -1,4 +1,4 @@
-import { TFile, type App, type Vault } from "obsidian";
+import { TFile, type App, type TAbstractFile, type TFolder, type Vault, type View } from "obsidian";
 import { createPdfHash } from "../domain/annotation";
 import { isReadingDocument, readingDocumentKey } from "../integration/document/formats";
 import { normalizeDocumentUrl, SHORTCUT_EXTENSION } from "../integration/document/remote-document";
@@ -11,12 +11,22 @@ import { renderFileRisk, type FileRisk } from "./file-protection";
 const FILE_ROW = ".nav-files-container .nav-file-title[data-path]";
 const EXPLORER_ROW = FILE_ROW + ", .nav-files-container .nav-folder-title[data-path]";
 const BADGES = "pdf-agent-file-reading-badges";
+const READ_BADGE = "pdf-agent-file-read";
+const READ_STORAGE_KEY = "readcopilot-read-documents";
+
+type ExplorerItem = { file: TAbstractFile };
+type ExplorerView = View & {
+  getSortedFolderItems?: (folder: TFolder) => ExplorerItem[];
+  requestSort?: () => void;
+};
 
 export class FileReadingBadges {
   private readonly hashes = new WeakMap<TFile, Promise<readonly string[]>>();
   private readonly dwell = new Map<string, number>();
   private observer?: MutationObserver;
   private explorers: HTMLElement[] = [];
+  private readonly restoreSort = new Map<ExplorerView, () => void>();
+  private readPaths: ReadonlySet<string>;
   private indexRoot?: string;
   private index: PositionIndexSnapshot["byPdfHash"] = {};
   private stopped = false;
@@ -25,11 +35,21 @@ export class FileReadingBadges {
 
   constructor(private readonly app: App, private readonly fs: VaultFileSystem,
     private readonly annotationsRoot: () => string, private readonly onError: (error: unknown) => void,
-    private readonly fileRisk: (path: string) => FileRisk | undefined) {}
+    private readonly fileRisk: (path: string) => FileRisk | undefined) {
+    const stored: unknown = app.loadLocalStorage(READ_STORAGE_KEY);
+    this.readPaths = new Set(Array.isArray(stored) ? stored.filter((path) => typeof path === "string" && path.length > 0) : []);
+  }
 
   watch(): void {
     if (this.stopped) return;
-    const explorers = this.app.workspace.getLeavesOfType("file-explorer").map(({ view }) => view.containerEl);
+    const views: ExplorerView[] = this.app.workspace.getLeavesOfType("file-explorer").map(({ view }) => view);
+    for (const [view, restore] of this.restoreSort) {
+      if (views.includes(view)) continue;
+      restore();
+      this.restoreSort.delete(view);
+    }
+    for (const view of views) this.watchSort(view);
+    const explorers = views.map(({ containerEl }) => containerEl);
     if (!this.observer || this.explorers.length !== explorers.length || this.explorers.some((el, i) => explorers[i] !== el)) {
       this.observer?.disconnect();
       for (const el of this.explorers) if (!explorers.includes(el)) clearDecorations(el);
@@ -47,8 +67,76 @@ export class FileReadingBadges {
   stop(): void {
     this.stopped = true;
     this.observer?.disconnect();
+    for (const [view, restore] of this.restoreSort) {
+      restore();
+      view.requestSort?.();
+    }
+    this.restoreSort.clear();
     for (const el of this.explorers) clearDecorations(el);
     this.explorers = [];
+  }
+
+  isRead(path: string): boolean {
+    return this.readPaths.has(path);
+  }
+
+  setRead(path: string, read: boolean): void {
+    if (this.isRead(path) === read) return;
+    const paths = new Set(this.readPaths);
+    if (read) paths.add(path);
+    else paths.delete(path);
+    this.saveReadPaths(paths);
+  }
+
+  moveReadPaths(from: string, to?: string): void {
+    const paths = new Set(this.readPaths);
+    let changed = false;
+    for (const path of this.readPaths) {
+      if (path !== from && !path.startsWith(from + "/")) continue;
+      paths.delete(path);
+      if (to !== undefined) paths.add(to + path.slice(from.length));
+      changed = true;
+    }
+    if (changed) this.saveReadPaths(paths);
+  }
+
+  private saveReadPaths(paths: ReadonlySet<string>): void {
+    try {
+      this.app.saveLocalStorage(READ_STORAGE_KEY, [...paths]);
+    } catch (error) {
+      this.onError(error);
+      return;
+    }
+    this.readPaths = paths;
+    for (const view of this.restoreSort.keys()) view.requestSort?.();
+    this.refresh();
+  }
+
+  private watchSort(view: ExplorerView): void {
+    // shortcut: uses the core explorer's sort hook until Obsidian exposes a public sort API.
+    const original = view.getSortedFolderItems;
+    if (this.restoreSort.has(view) || typeof original !== "function" || typeof view.requestSort !== "function") return;
+    const hadOwnSort = Object.hasOwn(view, "getSortedFolderItems");
+    let active = true;
+    const sorted = (folder: TFolder) => {
+      const items = original.call(view, folder);
+      if (!active || !this.readPaths.size) return items;
+      const earlier: ExplorerItem[] = [];
+      const read: ExplorerItem[] = [];
+      for (const item of items) {
+        const file = item.file;
+        (file instanceof TFile && this.isRead(file.path) ? read : earlier).push(item);
+      }
+      return read.length ? earlier.concat(read) : items;
+    };
+    view.getSortedFolderItems = sorted;
+    this.restoreSort.set(view, () => {
+      active = false;
+      if (view.getSortedFolderItems !== sorted) return;
+      if (hadOwnSort) view.getSortedFolderItems = original;
+      else delete view.getSortedFolderItems;
+    });
+    if (this.readPaths.size) view.requestSort();
   }
 
   documentChanged(file: TFile): void {
@@ -81,7 +169,14 @@ export class FileReadingBadges {
         this.pending = false;
         for (const explorer of this.explorers) {
           explorer.querySelectorAll<HTMLElement>(EXPLORER_ROW).forEach((row) => {
-            renderFileRisk(row, row.dataset.path ? this.fileRisk(row.dataset.path) : undefined);
+            const path = row.dataset.path;
+            renderFileRisk(row, path ? this.fileRisk(path) : undefined);
+            const readBadge = row.querySelector<HTMLElement>(`:scope > .${READ_BADGE}`);
+            if (path && this.isRead(path) && row.matches(".nav-file-title")) {
+              if (!readBadge) row.createSpan({ cls: READ_BADGE, text: "read" });
+            } else {
+              readBadge?.remove();
+            }
           });
         }
         const root = this.annotationsRoot();
@@ -186,7 +281,7 @@ function clearBadges(container: HTMLElement): void {
 }
 
 function clearDecorations(container: HTMLElement): void {
-  container.querySelectorAll(`.${BADGES}, .pdf-agent-file-risk`).forEach((badge) => badge.remove());
+  container.querySelectorAll(`.${BADGES}, .pdf-agent-file-risk, .${READ_BADGE}`).forEach((badge) => badge.remove());
 }
 
 function isExplorerTreeChange(record: MutationRecord): boolean {

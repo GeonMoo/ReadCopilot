@@ -229,13 +229,16 @@ describe("annotation chat", () => {
       { page: 14, text: "A VALID TOOL–\nCALL (RATE) measures tool use." }
     ], terms));
     const onDelta = vi.fn();
-    await expect(chatClient(fetchImpl, "anthropic").chat(chatPayload(), new AbortController().signal, undefined, { searchPdf, onDelta }))
+    const reference = "That metric counts valid tool calls.";
+    await expect(chatClient(fetchImpl, "anthropic").chat({ ...chatPayload(), reference }, new AbortController().signal, undefined, { searchPdf, onDelta }))
       .resolves.toBe("See page 14.");
     expect(searchPdf).toHaveBeenCalledWith(["valid tool-call (rate)"]);
     expect(onDelta.mock.calls).toEqual([["See page 14."]]);
     const bodies = fetchImpl.mock.calls.map(([, init]) => JSON.parse(String(init?.body)));
     expect(bodies[0].stream).toBeUndefined();
     expect(bodies[1].stream).toBe(true);
+    expect(JSON.parse(bodies[0].messages[0].content).reference).toBe(reference);
+    expect(JSON.parse(bodies[1].messages[0].content).reference).toBe(reference);
     expect(JSON.parse(bodies[1].messages[0].content).pdfSearchResults).toEqual([
       { page: 14, excerpt: "A VALID TOOL-CALL (RATE) measures tool use." }
     ]);

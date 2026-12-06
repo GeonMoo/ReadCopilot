@@ -1,9 +1,10 @@
-import { FuzzySuggestModal, TFile } from "obsidian";
+import { FuzzySuggestModal, TFile, type App, type PluginManifest, type ViewState } from "obsidian";
 import { describe, expect, it, vi } from "vitest";
 import PdfContextualAnnotationPlugin from "../../src/main";
 import { AnalysisArtifactWriter } from "../../src/analysis/analysis-writer";
 import { createPdfHash } from "../../src/domain/annotation";
 import type { AnnotationMetadata } from "../../src/domain/annotation";
+import { PDF_WORKBENCH_VIEW_TYPE } from "../../src/integration/pdf/pdf-surface-adapter";
 import { AnalysisQueue } from "../../src/queue/analysis-queue";
 import { QueuePersistence } from "../../src/queue/queue-persistence";
 import { ContextSelector } from "../../src/analysis/context-selector";
@@ -11,7 +12,38 @@ import { AnnotationStore } from "../../src/storage/annotation-store";
 import { PositionIndex } from "../../src/storage/position-index";
 import { analysisArtifactDirectory, annotationDirectory, joinVaultPath, queueRecordPath } from "../../src/storage/vault-paths";
 import { ObsidianVaultFileSystem } from "../../src/storage/obsidian-vault-file-system";
+import { PdfWorkbenchView } from "../../src/views/pdf-workbench-view";
 import { InMemoryVaultFileSystem } from "../helpers/in-memory-vault";
+
+it("opens a document once and switches back to its existing workbench", async () => {
+  const view = Object.create(PdfWorkbenchView.prototype) as PdfWorkbenchView;
+  let state: ViewState = { type: "empty" };
+  const leaf = {
+    view,
+    getViewState: () => state,
+    setViewState: vi.fn(async (next: ViewState) => {
+      await Promise.resolve();
+      state = next;
+    })
+  };
+  const workspace = {
+    getLeavesOfType: (type: string) => state.type === type ? [leaf] : [],
+    getLeaf: vi.fn(() => leaf),
+    revealLeaf: vi.fn(async () => {}),
+    setActiveLeaf: vi.fn()
+  };
+  const plugin = new PdfContextualAnnotationPlugin({ workspace } as unknown as App, {} as PluginManifest);
+  const file = Object.assign(new TFile(), { path: "Papers/Study.pdf", extension: "pdf" });
+
+  await expect(Promise.all([plugin.activateWorkbench(file), plugin.activateWorkbench(file)])).resolves.toEqual([view, view]);
+  await expect(plugin.activateWorkbench(file)).resolves.toBe(view);
+
+  expect(workspace.getLeaf).toHaveBeenCalledOnce();
+  expect(leaf.setViewState).toHaveBeenCalledOnce();
+  expect(leaf.setViewState).toHaveBeenCalledWith({ type: PDF_WORKBENCH_VIEW_TYPE, active: true, state: { file: file.path } });
+  expect(workspace.revealLeaf).toHaveBeenLastCalledWith(leaf);
+  expect(workspace.setActiveLeaf).toHaveBeenLastCalledWith(leaf, { focus: true });
+});
 
 describe("plugin startup recovery", () => {
   it("runs recovery before registering views, commands, file-menu events, or provider processing", async () => {
@@ -53,10 +85,11 @@ describe("plugin startup recovery", () => {
     await plugin.onload();
 
     expect(events).toEqual([
-      "setting-tab", "workspace-on:layout-change", "register-event", "register-event", "register-event",
-      "register-view", "add-command", "add-command", "add-command", "add-command", "add-command",
+      "setting-tab", "workspace-on:layout-change", "register-event", "register-event", "register-event", "register-event",
+      "register-view", "register-view", "add-command", "add-command",
+      "add-command", "add-command", "add-command", "add-command", "add-command",
       "add-command", "workspace-on:file-open", "register-event", "workspace-on:file-open", "register-event",
-      "workspace-on:file-menu", "register-event", "workspace-on:files-menu", "register-event"
+      "add-command", "workspace-on:file-menu", "register-event", "workspace-on:files-menu", "register-event"
     ]);
     const recoveredQueue = await new AnalysisQueue(fs, "PDF Notes").load(survivor.annotationId);
     expect(recoveredQueue?.status).toBe("QUEUED");
@@ -209,6 +242,8 @@ class TestablePlugin extends PdfContextualAnnotationPlugin {
 }
 
 class FakeObsidianApp {
+  loadLocalStorage() { return null; }
+  saveLocalStorage() {}
   readonly secretStorage = {
     getSecret: () => "",
     setSecret: () => undefined

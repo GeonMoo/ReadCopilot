@@ -257,6 +257,7 @@ export class PdfWorkbenchInteractions {
     const documentText = page.element.querySelector<HTMLElement>(".pdf-agent-document-text");
     const textAnchor = documentText ? anchorDocumentRange(range, documentText) : undefined;
     if (documentText && !textAnchor) return false;
+    if (!mark && !documentText && overlapsPdfAnnotation(range, page.element)) return false;
     const rects = documentText && textAnchor
       ? Array.from(documentQuoteRanges(documentText, textAnchor)).flatMap((part) => measureTextRange(part, page.element))
       : measureTextRange(range, page.element);
@@ -283,6 +284,17 @@ export class PdfWorkbenchInteractions {
   }
 }
 
+function overlapsPdfAnnotation(range: Range, page: HTMLElement): boolean {
+  const overlays = page.querySelectorAll<HTMLButtonElement>("button.pdf-agent-overlay[data-annotation-id]");
+  if (!overlays.length) return false;
+  const selected = Array.from(range.getClientRects());
+  return Array.from(overlays).some((overlay) => {
+    const bounds = overlay.getBoundingClientRect();
+    return selected.some((rect) => rect.width > 0 && rect.height > 0 &&
+      rect.left < bounds.right && bounds.left < rect.right && rect.top < bounds.bottom && bounds.top < rect.bottom);
+  });
+}
+
 export function measureTextRange(range: Range, page: HTMLElement): ViewportRect[] {
   const { bounds, scale } = pageGeometry(page);
   const rects = Array.from(range.getClientRects()).map((rect) => rectFromDrag({
@@ -297,11 +309,13 @@ export function measureTextRange(range: Range, page: HTMLElement): ViewportRect[
 export interface VisiblePageTrackerOptions {
   readonly root: HTMLElement;
   readonly onVisiblePagesChange: (visiblePages: ReadonlySet<number>) => void;
+  readonly onCurrentPageChange?: (page: number | undefined) => void;
 }
 
 export class VisiblePageTracker {
   private pages: readonly HTMLElement[] = [];
   private visiblePages: ReadonlySet<number> | null = null;
+  private currentPage?: number;
 
   constructor(private readonly options: VisiblePageTrackerOptions) {}
 
@@ -317,13 +331,25 @@ export class VisiblePageTracker {
     const viewport = this.options.root.getBoundingClientRect();
     const visible = new Set<number>();
     const preloadMargin = 180;
+    let currentPage: number | undefined;
+    let mostVisible = 0;
     if (viewport.height > 0) {
       for (const page of this.pages) {
         const bounds = page.getBoundingClientRect();
+        const pageNumber = Number(page.dataset.pdfAgentPage);
+        const visibleHeight = Math.min(bounds.bottom, viewport.bottom) - Math.max(bounds.top, viewport.top);
+        if (visibleHeight > mostVisible) {
+          currentPage = pageNumber;
+          mostVisible = visibleHeight;
+        }
         if (bounds.bottom > viewport.top - preloadMargin && bounds.top < viewport.bottom + preloadMargin) {
-          visible.add(Number(page.dataset.pdfAgentPage));
+          visible.add(pageNumber);
         }
       }
+    }
+    if (currentPage !== this.currentPage) {
+      this.currentPage = currentPage;
+      this.options.onCurrentPageChange?.(currentPage);
     }
     const previous = this.visiblePages;
     if (!previous || visible.size !== previous.size || Array.from(visible).some((page) => !previous.has(page))) {
@@ -335,6 +361,7 @@ export class VisiblePageTracker {
   disconnect(): void {
     this.pages = [];
     this.visiblePages = null;
+    this.currentPage = undefined;
   }
 }
 

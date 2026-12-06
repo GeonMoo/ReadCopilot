@@ -25,14 +25,14 @@ export function normalizeConclusionMath(markdown: string): string {
   });
 }
 const sentences = new Intl.Segmenter("zh", { granularity: "sentence" });
-const summaryLine = /^\*\*一句话摘要[：:]\*\*[ \t]+([^\r\n]+)/u;
+const summaryLine = /^\*\*一句话摘要[：:]\*\*[ \t]*(\S[^\r\n]*)/u;
 
 export function annotationSummary(markdown?: string): string | undefined {
   if (!markdown?.trim()) return;
   const explicit = summaryLine.exec(markdown.trimStart())?.[1];
   // shortcut: older analyses use their opening takeaway until regenerated with a dedicated summary.
   const lines = explicit ? [explicit] : conclusionLines(markdown);
-  const opening = lines.find((line) => !/^[“"]/u.test(line));
+  const opening = explicit ?? lines.find((line) => !/^[“"]/u.test(line));
   const takeaway = opening?.startsWith("- ")
     ? lines.find((line) => /^-\s+\*\*主句直解(?:\*\*)?[：:]/u.test(line)) ?? opening
     : opening;

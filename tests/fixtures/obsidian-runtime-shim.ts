@@ -1,5 +1,7 @@
 import { StateField } from "@codemirror/state";
 
+export const Platform = { isDesktopApp: false, isWin: false };
+
 export const editorLivePreviewField = StateField.define({ create: () => true, update: (value) => value });
 
 export function arrayBufferToBase64(buffer: ArrayBuffer): string {

@@ -68,6 +68,38 @@ describe("owned PDF surface and interactions", () => {
     expect(page.transform.pageBox).toEqual({ width: 300, height: 400 });
   });
 
+  it("resolves named and explicit PDF bookmark targets and reads their descendants on demand", async () => {
+    const reference = { num: 9, gen: 0 };
+    const named = vi.fn(async () => [reference]);
+    const index = vi.fn(async () => 1);
+    const adapter = new OwnedPdfSurfaceAdapter({
+      createElement: (tag) => new FakeElement(tag) as unknown as HTMLElementTagNameMap[typeof tag],
+      loadPdfLibrary: async () => ({
+        getDocument: () => ({ promise: Promise.resolve({
+          numPages: 3,
+          getPage: async () => fakePdfPage(300, 400, "text"),
+          getOutline: async () => [{ title: "Chapter", dest: "chapter", items: [
+            { title: "Section", dest: [2], items: [] }
+          ] }],
+          getDestination: named,
+          getPageIndex: index
+        }) })
+      })
+    });
+    await adapter.mount(new FakeElement("div") as unknown as HTMLElement, {
+      path: "paper.pdf", hash: "hash", bytes: new Uint8Array([1]).buffer
+    });
+    const loading = new AbortController();
+    const [chapter] = await adapter.getBookmarks(loading.signal);
+    expect(named).toHaveBeenCalledWith("chapter");
+    expect(index).toHaveBeenCalledWith(reference);
+    expect(chapter).toMatchObject({ title: "Chapter", page: 2 });
+    expect(await chapter.children()).toMatchObject([{ title: "Section", page: 3 }]);
+    loading.abort();
+    await expect(chapter.children()).rejects.toThrow();
+    adapter.destroy();
+  });
+
   it("captures valid PNG crops from the rendered page canvas for text selections and region boxes", async () => {
     const captures = installFakeOffscreenCanvas();
     const adapter = new OwnedPdfSurfaceAdapter({
@@ -264,6 +296,28 @@ describe("owned PDF surface and interactions", () => {
     expect(interactions.mode).toBe("cursor");
   });
 
+  it("keeps a text selection that overlaps an existing PDF annotation available to copy", () => {
+    installFakeDomGlobals();
+    const { reader, page, text } = pageTree(1);
+    const overlay = new FakeElement("button");
+    overlay.dataset.annotationId = "existing";
+    overlay.getBoundingClientRect = () => ({ left: 30, right: 90, top: 40, bottom: 60 }) as DOMRect;
+    page.append(overlay);
+    const selection = fakeSelection(text, [{ left: 20, right: 65, top: 44, bottom: 55, width: 45, height: 11 } as DOMRect], "marked text");
+    const capture = vi.fn();
+    const interactions = new PdfWorkbenchInteractions({
+      root: reader as unknown as HTMLElement,
+      controller: { showCapturing: vi.fn(), capture },
+      getSelection: () => selection
+    });
+    interactions.bind();
+
+    reader.dispatch("mouseup", { target: text, button: 0 });
+
+    expect(selection.removeAllRanges).not.toHaveBeenCalled();
+    expect(capture).not.toHaveBeenCalled();
+  });
+
   it("captures pointer and keyboard region boxes", async () => {
     installFakeDomGlobals();
     const root = pageTree(2);
@@ -361,9 +415,11 @@ describe("owned PDF surface and interactions", () => {
     page1.getBoundingClientRect = () => ({ top: -scroll, bottom: 600 - scroll }) as DOMRect;
     page2.getBoundingClientRect = () => ({ top: 620 - scroll, bottom: 1220 - scroll }) as DOMRect;
     const visible: number[][] = [];
+    const current: Array<number | undefined> = [];
     const tracker = new VisiblePageTracker({
       root: root as unknown as HTMLElement,
-      onVisiblePagesChange: (pages) => visible.push([...pages].sort())
+      onVisiblePagesChange: (pages) => visible.push([...pages].sort()),
+      onCurrentPageChange: (page) => current.push(page)
     });
 
     tracker.observe();
@@ -378,6 +434,7 @@ describe("owned PDF surface and interactions", () => {
     tracker.update();
 
     expect(visible).toEqual([[1], [1, 2], [2], []]);
+    expect(current).toEqual([1, 2, undefined]);
   });
 
   it("computes page-local overlay geometry from canonical coordinates", () => {
@@ -696,6 +753,9 @@ function key(keyValue: string, shiftKey = false) {
 }
 
 function matchesSelector(node: FakeElement, selector: string): boolean {
+  if (selector === "button.pdf-agent-overlay[data-annotation-id]") {
+    return node.tagName === "button" && Boolean(node.dataset.annotationId);
+  }
   if (selector === "canvas") {
     return node.tagName === "canvas";
   }

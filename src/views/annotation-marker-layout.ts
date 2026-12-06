@@ -4,6 +4,11 @@ interface AnnotationMarkerLayout {
   readonly count: number;
 }
 
+export function sectionMarkerPosition(page: number, withinPage: number, range: { start: number; end: number }): number | undefined {
+  if (page < range.start || page > range.end) return;
+  return 100 * (page - range.start + Math.max(0, Math.min(1, withinPage))) / (range.end - range.start + 1);
+}
+
 export function annotationMarkerLayout(positions: readonly number[], span: number): readonly AnnotationMarkerLayout[] {
   const layout: AnnotationMarkerLayout[] = positions.map(() => ({ offset: 0, index: 1, count: 1 }));
   if (span <= 0) return layout;

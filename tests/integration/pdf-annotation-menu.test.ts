@@ -158,11 +158,17 @@ it("copies a text annotation verbatim and supplies its saved PNG to the clipboar
   const [documentText, documentImage] = openMenu("document", selectedText);
   expect([documentText.disabled, documentImage.disabled]).toEqual([false, true]);
 
-  function openMenu(kind: "owned" | "document", text?: string, analysisMarkdown?: string) {
+  for (const mode of ["cursor", "pan"] as const) {
+    expect(openMenu("owned", selectedText, "Complete conclusion", mode).map(({ title }) => title))
+      .toContain("Change annotation color");
+  }
+
+  function openMenu(kind: "owned" | "document", text?: string, analysisMarkdown?: string, mode?: "cursor" | "pan") {
     menuItems.length = 0;
     vi.stubGlobal("Element", class {});
     const overlay = {
       dataset: { annotationId: "id" },
+      getBoundingClientRect: () => ({ left: 20, top: 25, right: 70, bottom: 40 }),
       ownerDocument: {
         defaultView: { navigator: { clipboard } },
         createDocumentFragment: () => ({ createSpan: () => ({ style: { setProperty() {} } }) })
@@ -177,7 +183,17 @@ it("copies a text annotation verbatim and supplies its saved PNG to the clipboar
     });
     Reflect.apply(PdfWorkbenchView.prototype["openAnnotationMenu"], view, [{
       button: 2,
-      targetNode: { instanceOf: () => true, closest: () => overlay },
+      clientX: 30,
+      clientY: 32,
+      targetNode: {
+        instanceOf: () => true,
+        closest(selector: string) {
+          if (!mode) return overlay;
+          if (selector === "[data-pdf-agent-page]") return { querySelectorAll: () => [overlay] };
+          if (mode === "cursor" && (selector === ".pdf-agent-text-layer" || selector.includes("cursor-mode"))) return this;
+          return null;
+        }
+      },
       preventDefault() {},
       stopPropagation() {}
     }]);

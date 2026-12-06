@@ -8,9 +8,10 @@ import { AnalysisQueue } from "../../src/queue/analysis-queue";
 import { AnnotationStore } from "../../src/storage/annotation-store";
 import { PositionIndex } from "../../src/storage/position-index";
 import { RecoveryStore } from "../../src/storage/recovery-store";
-import { joinVaultPath } from "../../src/storage/vault-paths";
+import { analysisArtifactDirectory, joinVaultPath } from "../../src/storage/vault-paths";
 import { DEFAULT_SETTINGS } from "../../src/settings/plugin-settings";
 import type { PdfCaptureSelection, PdfDocumentSource, PdfPageDescriptor, PdfSurfaceAdapter } from "../../src/integration/pdf/pdf-surface-adapter";
+import type { EmbeddedPdfAnnotation } from "../../src/integration/pdf/embedded-pdf-annotations";
 import { PdfWorkbenchController, applyStrictFreshnessDepth, type PdfWorkbenchState } from "../../src/views/pdf-workbench-controller";
 import { currentPdfNotesOrder } from "../../src/views/notes-view";
 import { matchingAnnotations } from "../../src/views/annotation-search";
@@ -101,6 +102,96 @@ describe("PDF workbench controller", () => {
     });
   });
 
+  it("includes a capture already saving in the sync snapshot while analysis is still pending", async () => {
+    const fs = new InMemoryVaultFileSystem();
+    const pdfHash = await createPdfHash("pdf bytes");
+    let finishAnalysis!: () => void;
+    const analysis = new Promise<void>((resolve) => { finishAnalysis = resolve; });
+    const controller = new PdfWorkbenchController({
+      fs, settings: DEFAULT_SETTINGS, surface: new FakePdfSurface(pdfHash),
+      processQueued: async () => { await analysis; return []; }
+    });
+    await controller.setCurrentPdf(pdfHash);
+
+    const capture = controller.capture({ type: "text", page: 1, selectedText: "Last highlight",
+      rects: [{ left: 61.2, top: 79.2, width: 122.4, height: 39.6 }] });
+    try {
+      const sync = controller.withAnnotationEdits(pdfHash, async () => (await controller.refresh()).annotations);
+      expect(await sync).toMatchObject([{ selectedText: "Last highlight" }]);
+    } finally {
+      finishAnalysis();
+      await capture;
+    }
+  });
+
+  it("imports embedded marks once and resumes only unfinished conclusions after reopening", async () => {
+    const fs = new InMemoryVaultFileSystem();
+    const pdfHash = await createPdfHash("annotated PDF");
+    const surface = new FakePdfSurface(pdfHash);
+    const normalize = vi.spyOn(surface, "normalizeSelection");
+    const mark = (id: string, style: "underline" | "highlight"): EmbeddedPdfAnnotation => ({
+      id,
+      mark: { style, color: "#ff0000" },
+      selection: { type: "text", page: 1, selectedText: id, rects: [{ left: 10, top: 20, width: 30, height: 40 }] }
+    });
+    const marks = [mark("first", "underline"), mark("second", "highlight")];
+    const requests: string[] = [];
+    const processQueued = async (annotationId?: string) => {
+      if (!annotationId) throw new Error("expected a single annotation");
+      requests.push(annotationId);
+      return requests.length === 1 ? [] : completeQueued(fs, "imported conclusion", "2026-08-11T11:00:00.000Z", annotationId);
+    };
+    const open = async () => {
+      const controller = new PdfWorkbenchController({ fs, settings: DEFAULT_SETTINGS, surface, processQueued });
+      await controller.setCurrentPdf(pdfHash);
+      await controller.importEmbeddedAnnotations(pdfHash, marks, new AbortController().signal);
+      return controller;
+    };
+
+    const first = await open();
+    const [firstId, secondId] = requests;
+    expect(first.getState().annotations).toEqual(expect.arrayContaining([
+      expect.objectContaining({ annotationId: firstId, textMark: marks[0].mark, status: "QUEUED" }),
+      expect.objectContaining({ annotationId: secondId, textMark: marks[1].mark, status: "COMPLETED" })
+    ]));
+    const reopened = await open();
+    expect(requests).toEqual([firstId, secondId, firstId]);
+    expect(reopened.getState().annotations.every(({status}) => status === "COMPLETED")).toBe(true);
+    await reopened.deleteAnnotation(firstId);
+    expect((await open()).getState().annotations.map(({annotationId}) => annotationId)).toEqual([secondId]);
+    expect(normalize).toHaveBeenCalledTimes(2);
+    expect(requests).toHaveLength(3);
+  });
+
+  it("regenerates conclusions once per current document annotation and preserves the previous version", async () => {
+    const fs = new InMemoryVaultFileSystem();
+    const pdfHash = await createPdfHash("document to regenerate");
+    const first = await persistedRawAnnotation(fs, pdfHash, "first", 1, "2026-08-11T09:00:00.000Z");
+    const second = await persistedRawAnnotation(fs, pdfHash, "second", 2, "2026-08-11T09:01:00.000Z");
+    const other = await persistedRawAnnotation(fs, await createPdfHash("other document"), "other", 1, "2026-08-11T09:02:00.000Z");
+    const queue = new AnalysisQueue(fs, "PDF Notes");
+    await queue.enqueue(first, "2026-08-11T09:04:00.000Z");
+    await completeQueued(fs, "previous conclusion", "2026-08-11T09:05:00.000Z", first.annotationId);
+    const processQueued = vi.fn((id?: string) => completeQueued(fs, "new conclusion", "2026-08-11T11:00:00.000Z", id));
+    const controller = new PdfWorkbenchController({
+      fs, settings: DEFAULT_SETTINGS, surface: new FakePdfSurface(pdfHash), processQueued,
+      now: sequenceNow("2026-08-11T10:00:00.000Z", "2026-08-11T10:01:00.000Z")
+    });
+    await controller.setCurrentPdf(pdfHash);
+
+    const regenerating = controller.reanalyzeAll();
+    expect(controller.getState().regeneratingAll).toBe(true);
+    await controller.reanalyzeAll();
+    await regenerating;
+
+    expect(processQueued.mock.calls.map(([id]) => id)).toEqual([first.annotationId, second.annotationId]);
+    expect(await queue.load(other.annotationId)).toBeNull();
+    expect(controller.getState().regeneratingAll).toBe(false);
+    expect(controller.getState().annotations.map(({ analysisMarkdown }) => analysisMarkdown)).toEqual(["new conclusion", "new conclusion"]);
+    const [, previous] = await controller.analysisVersions(first.annotationId);
+    expect(await fs.readText(joinVaultPath(previous, "analysis.md"))).toBe("previous conclusion");
+  });
+
   it("keeps current-PDF notes in annotation-created order while re-analysis targets the selected annotation and refreshes analysis time", async () => {
     const fs = new InMemoryVaultFileSystem();
     const pdfHash = await createPdfHash("same pdf");
@@ -187,13 +278,16 @@ describe("PDF workbench controller", () => {
     const other = await persistedRawAnnotation(fs, pdfHash, "other", 2, "2026-08-11T08:10:00.000Z");
     const { annotationId } = annotation;
     const queue = new AnalysisQueue(fs, options.settings.annotationsRoot);
+    const folder = analysisArtifactDirectory(options.settings.annotationsRoot, pdfHash, annotationId);
+    const appendixLink = "## appendix\n\n[Open appendix](./appendix.md)\n";
     await controller.setCurrentPdf(pdfHash);
     await expect(controller.appendToConclusion(annotationId, "  ")).rejects.toThrow("cannot be empty");
     await Promise.all([
       controller.appendToConclusion(annotationId, "Reader idea"),
       controller.appendToConclusion(annotationId, "## A heading inside the idea\n\nA detail")
     ]);
-    expect(controller.getState().annotations[0].analysisMarkdown).toMatch(/^## appendix\n\n> Reader idea/);
+    expect(controller.getState().annotations[0].analysisMarkdown).toBe(appendixLink);
+    expect(await fs.readText(joinVaultPath(folder, "appendix.md"))).toMatch(/^## appendix\n\n> Reader idea/);
 
     await queue.enqueue(annotation, "2026-08-11T09:00:00.000Z");
     await completeQueued(fs, "Initial conclusion", "2026-08-11T09:31:00.000Z");
@@ -208,14 +302,76 @@ describe("PDF workbench controller", () => {
     ]);
     await controller.appendToConclusion(annotationId, history, "chat-id");
     const reopened = await new PdfWorkbenchController(options).setCurrentPdf(pdfHash);
-    expect(reopened.annotations.find((item) => item.annotationId === annotationId)?.analysisMarkdown).toBe(
-      "Regenerated conclusion\n\n## appendix\n\n> Reader idea\n\n> ## A heading inside the idea\n>\n> A detail\n\n"
+    const appendix = "## appendix\n\n> Reader idea\n\n> ## A heading inside the idea\n>\n> A detail\n\n"
       + "<!-- pdf-agent-chat:chat-id -->\n> **Question:** Why?\n>\n> **Answer**\n>\n> Because of the result.\n"
       + ">\n> ---\n>\n> **Question:** What else?\n>\n> **Answer**\n>\n> The baseline.\n"
-      + "<!-- /pdf-agent-chat:chat-id -->\n\n> A later reader idea\n"
-    );
+      + "<!-- /pdf-agent-chat:chat-id -->\n\n> A later reader idea\n";
+    expect(reopened.annotations.find((item) => item.annotationId === annotationId)?.analysisMarkdown).toBe("Regenerated conclusion\n\n" + appendixLink);
+    expect(await fs.readText(joinVaultPath(folder, "appendix.md"))).toBe(appendix);
+    expect(matchingAnnotations(reopened.annotations, "A later reader idea").map(({ annotationId }) => annotationId)).toEqual([annotationId]);
+    expect(await controller.conclusionWithAppendix(annotationId, pdfHash)).toBe("Regenerated conclusion\n\n" + appendix);
     expect(reopened.annotations.find((item) => item.annotationId === other.annotationId)?.analysisMarkdown).toBeUndefined();
     expect((await queue.load(annotationId))?.status).toBe("COMPLETED");
+
+    const single = new PdfWorkbenchController({
+      ...options,
+      processQueued: (id) => completeQueued(fs, "New single conclusion", "2026-08-11T11:01:00.000Z", id),
+      now: () => "2026-08-11T11:00:00.000Z"
+    });
+    await single.setCurrentPdf(pdfHash);
+    await single.reanalyze(annotationId);
+    const [current, previous] = await single.analysisVersions(annotationId);
+    expect(await fs.readText(joinVaultPath(current, "analysis.md"))).toBe("New single conclusion\n\n" + appendixLink);
+    expect(await fs.readText(joinVaultPath(previous, "analysis.md"))).toBe("Regenerated conclusion\n\n" + appendixLink);
+    expect(await fs.readText(joinVaultPath(current, "appendix.md"))).toBe(appendix);
+    expect(await fs.readText(joinVaultPath(previous, "appendix.md"))).toBe(appendix);
+    await single.appendToConclusion(annotationId, "New note after regeneration");
+    expect(await fs.readText(joinVaultPath(previous, "appendix.md"))).toBe(appendix);
+  });
+
+  it("keeps a legacy inline appendix recoverable if moving it to a new note is interrupted", async () => {
+    const fs = new InMemoryVaultFileSystem();
+    const pdfHash = await createPdfHash("legacy appendix");
+    const controller = new PdfWorkbenchController({ fs, settings: DEFAULT_SETTINGS, surface: new FakePdfSurface(pdfHash) });
+    const { annotationId } = await persistedRawAnnotation(fs, pdfHash, "legacy", 1, "2026-08-11T08:00:00.000Z");
+    const directory = analysisArtifactDirectory(DEFAULT_SETTINGS.annotationsRoot, pdfHash, annotationId);
+    const analysisPath = joinVaultPath(directory, "analysis.md");
+    const appendixPath = joinVaultPath(directory, "appendix.md");
+    const sources = "## Source annotations\n\n- [[source]]\n";
+    const legacy = "## appendix\n\n> Reader's original idea\n";
+    const original = "Legacy conclusion\n\n" + sources + "\n" + legacy;
+    await fs.mkdir(directory);
+    await fs.writeText(analysisPath, original);
+    const process = vi.spyOn(fs, "processText").mockRejectedValueOnce(new Error("Interrupted write"));
+    await expect(controller.appendToConclusion(annotationId, "A new idea")).rejects.toThrow("Interrupted write");
+    process.mockRestore();
+    expect(await fs.readText(analysisPath)).toBe(original);
+    expect(await fs.readText(appendixPath)).toBe(legacy);
+    await controller.appendToConclusion(annotationId, "A new idea");
+    expect(await fs.readText(analysisPath)).toBe("Legacy conclusion\n\n## appendix\n\n[Open appendix](./appendix.md)\n\n" + sources + "\n");
+    expect(await fs.readText(appendixPath)).toBe(legacy + "\n> A new idea\n");
+  });
+
+  it("moves an inline appendix when regenerating and retains the archived original", async () => {
+    const fs = new InMemoryVaultFileSystem();
+    const pdfHash = await createPdfHash("legacy appendix on regeneration");
+    const annotation = await persistedRawAnnotation(fs, pdfHash, "legacy", 1, "2026-08-11T08:00:00.000Z");
+    const queue = new AnalysisQueue(fs, DEFAULT_SETTINGS.annotationsRoot);
+    await queue.enqueue(annotation, "2026-08-11T09:00:00.000Z");
+    const legacy = "## appendix\n\n    an indented Markdown example\n\n> My follow-up\n";
+    const original = "Old conclusion\n\n" + legacy;
+    await completeQueued(fs, original, "2026-08-11T09:31:00.000Z", annotation.annotationId);
+    const controller = new PdfWorkbenchController({
+      fs, settings: DEFAULT_SETTINGS, surface: new FakePdfSurface(pdfHash),
+      processQueued: (id) => completeQueued(fs, "New conclusion", "2026-08-11T11:01:00.000Z", id),
+      now: () => "2026-08-11T11:00:00.000Z"
+    });
+    await controller.setCurrentPdf(pdfHash);
+    await controller.reanalyze(annotation.annotationId);
+    const [current, previous] = await controller.analysisVersions(annotation.annotationId);
+    expect(await fs.readText(joinVaultPath(current, "analysis.md"))).toBe("New conclusion\n\n## appendix\n\n[Open appendix](./appendix.md)\n");
+    expect(await fs.readText(joinVaultPath(current, "appendix.md"))).toBe(legacy);
+    expect(await fs.readText(joinVaultPath(previous, "analysis.md"))).toBe(original);
   });
 
   it("answers follow-ups with PDF and conversation context without reading or sending the profile note", async () => {
@@ -410,10 +566,10 @@ class FakePdfSurface implements PdfSurfaceAdapter {
   }
 }
 
-async function completeQueued(fs: InMemoryVaultFileSystem, markdown: string, analysisCreatedAt: string): Promise<readonly AnalysisRunOutcome[]> {
+async function completeQueued(fs: InMemoryVaultFileSystem, markdown: string, analysisCreatedAt: string, annotationId?: string): Promise<readonly AnalysisRunOutcome[]> {
   const queue = new AnalysisQueue(fs, "PDF Notes");
   const writer = new AnalysisArtifactWriter(fs, "PDF Notes");
-  const queued = (await queue.list()).filter((record) => record.status === "QUEUED" && record.analysisRunId);
+  const queued = (await queue.list()).filter((record) => record.status === "QUEUED" && record.analysisRunId && (!annotationId || record.annotationId === annotationId));
   const outcomes: AnalysisRunOutcome[] = [];
   for (const record of queued) {
     const acquired = await queue.acquire(record.annotationId, "pdf-workbench-test", "2026-08-11T09:30:00.000Z", "2026-08-11T09:31:00.000Z");

@@ -1,7 +1,7 @@
 {
   "id": "pdf-contextual-annotation-agent",
   "name": "ReadCopilot",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "minAppVersion": "1.11.4",
   "description": "Annotate PDFs and other documents, ask AI about passages and figures, and save explanations in your vault.",
   "author": "Geon M",

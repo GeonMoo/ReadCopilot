@@ -7,14 +7,18 @@ import { isReadingDocument, READING_EXTENSIONS } from "./integration/document/fo
 import { createOrFindUrlShortcut, openUrlDocumentModal } from "./integration/document/url-document-shortcut";
 import { ObsidianVaultFileSystem } from "./storage/obsidian-vault-file-system";
 import { RecoveryStore } from "./storage/recovery-store";
+import { RecentReading } from "./storage/recent-reading";
+import { registerRecentReading } from "./views/recent-reading-view";
 import { ReadingTrail } from "./storage/reading-trail";
 import { ReadingActivity } from "./storage/reading-activity";
 import { registerReadingDashboard } from "./views/reading-dashboard";
+import { registerFavourites } from "./views/favourites";
 import { ProviderClient } from "./analysis/provider/provider-client";
 import { createProviderConfig } from "./analysis/provider/provider-config";
 import type { VaultFileSystem } from "./storage/write-plan";
 import { FileReadingBadges } from "./views/file-reading-badges";
 import { addFileRiskMenu, FileProtection, showFileRisk, type FileRisk } from "./views/file-protection";
+import { registerFolderMappings } from "./views/folder-mapping";
 import { registerKnowledgeGraph } from "./views/knowledge-graph";
 import { registerKnowledgeMaps } from "./views/knowledge-map-modal";
 import { knowledgeNodePreview } from "./views/knowledge-node-preview";
@@ -30,12 +34,14 @@ export default class PdfContextualAnnotationPlugin extends Plugin {
   secrets!: SecretStore;
   vaultFileSystem!: VaultFileSystem;
   readingTrail!: ReadingTrail;
+  recentReading!: RecentReading;
   readingActivity!: ReadingActivity;
   fileReadingBadges!: FileReadingBadges;
   private fileProtection!: FileProtection;
   private readonly startupDependencies: PluginStartupDependencies;
   private pendingSettingsSave = Promise.resolve();
   private pendingDocumentRename = Promise.resolve();
+  private readonly openingDocuments = new Map<string, Promise<PdfWorkbenchView>>();
 
   constructor(app: ConstructorParameters<typeof Plugin>[0], manifest: ConstructorParameters<typeof Plugin>[1], startupDependencies: PluginStartupDependencies = {}) {
     super(app, manifest);
@@ -52,6 +58,7 @@ export default class PdfContextualAnnotationPlugin extends Plugin {
     await this.readingTrail.trim();
     this.readingActivity = new ReadingActivity(this.app, notifyWorkbenchFailure);
     await this.recoverStartupState();
+    this.recentReading = new RecentReading(this.app, await this.readingTrail.snapshot());
     this.addSettingTab(new PdfContextualAnnotationSettingTab(this.app, this));
     this.fileProtection = new FileProtection(this.app.metadataCache);
     this.fileReadingBadges = new FileReadingBadges(this.app, this.vaultFileSystem, () => this.settings.annotationsRoot, notifyWorkbenchFailure,
@@ -68,8 +75,13 @@ export default class PdfContextualAnnotationPlugin extends Plugin {
       if (file instanceof TFile) this.fileReadingBadges.documentChanged(file);
     };
     this.registerEvent(this.app.vault.on("modify", documentChanged));
-    this.registerEvent(this.app.vault.on("rename", documentChanged));
+    this.registerEvent(this.app.vault.on("rename", (file, oldPath) => {
+      this.fileReadingBadges.moveReadPaths(oldPath, file.path);
+      documentChanged(file);
+    }));
+    this.registerEvent(this.app.vault.on("delete", (file) => this.fileReadingBadges.moveReadPaths(file.path)));
     this.registerView(PDF_WORKBENCH_VIEW_TYPE, (leaf) => new PdfWorkbenchView(leaf, this));
+    registerRecentReading(this);
     for (const extension of READING_EXTENSIONS) {
       try {
         this.registerExtensions([extension], PDF_WORKBENCH_VIEW_TYPE);
@@ -116,6 +128,8 @@ export default class PdfContextualAnnotationPlugin extends Plugin {
       const risk = this.fileProtection.risk(file.path);
       if (risk) showFileRisk(risk);
     }));
+    registerFolderMappings(this);
+    const addFavouriteMenu = registerFavourites(this);
     this.registerEvent(this.app.workspace.on("file-menu", (menu, file) => {
       const risk = this.fileProtection.risk(file.path);
       if (risk) addFileRiskMenu(menu, [risk]);
@@ -130,6 +144,12 @@ export default class PdfContextualAnnotationPlugin extends Plugin {
           .setTitle("Renamed with ReadCopilot")
           .setIcon("pencil")
           .onClick(() => this.queueDocumentRename(file)));
+        const read = this.fileReadingBadges.isRead(file.path);
+        menu.addItem((item) => item
+          .setTitle(read ? "Mark as unread" : "Mark as read")
+          .setIcon(read ? "circle" : "circle-check")
+          .onClick(() => this.fileReadingBadges.setRead(file.path, !read)));
+        addFavouriteMenu(menu, file);
       }
     }));
     this.registerEvent(this.app.workspace.on("files-menu", (menu, files) => {
@@ -215,9 +235,29 @@ export default class PdfContextualAnnotationPlugin extends Plugin {
   }
 
   async activateWorkbench(file?: TFile): Promise<PdfWorkbenchView> {
-    const leaf = this.app.workspace.getLeaf(true);
-    await leaf.setViewState({ type: PDF_WORKBENCH_VIEW_TYPE, active: true, state: file ? { file: file.path } : undefined });
-    await this.app.workspace.revealLeaf(leaf);
+    if (!file) return this.openWorkbench();
+    const path = file.path;
+    const pending = this.openingDocuments.get(path);
+    if (pending) return pending;
+    const opening = Promise.resolve().then(() => this.openWorkbench(file));
+    this.openingDocuments.set(path, opening);
+    try {
+      return await opening;
+    } finally {
+      this.openingDocuments.delete(path);
+    }
+  }
+
+  private async openWorkbench(file?: TFile): Promise<PdfWorkbenchView> {
+    const { workspace } = this.app;
+    const existing = file && workspace.getLeavesOfType(PDF_WORKBENCH_VIEW_TYPE)
+      .find((leaf) => leaf.getViewState().state?.file === file.path);
+    const leaf = existing ?? workspace.getLeaf(true);
+    if (!existing) {
+      await leaf.setViewState({ type: PDF_WORKBENCH_VIEW_TYPE, active: true, state: file ? { file: file.path } : undefined });
+    }
+    await workspace.revealLeaf(leaf);
+    if (existing) workspace.setActiveLeaf(leaf, { focus: true });
     const view = leaf.view;
     if (!(view instanceof PdfWorkbenchView)) {
       throw new Error("ReadCopilot failed to open");

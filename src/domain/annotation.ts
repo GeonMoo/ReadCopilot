@@ -34,6 +34,7 @@ export interface AnnotationSource {
   readonly textAnchor?: DocumentTextAnchor;
   readonly textFingerprint?: string;
   readonly imageFingerprint?: string;
+  readonly embeddedAnnotationId?: string;
   readonly type: AnnotationType;
 }
 
@@ -98,6 +99,9 @@ export function assertAnnotationSource(source: AnnotationSource): void {
 
 export async function createAnnotationId(input: AnnotationFactsInput): Promise<string> {
   assertAnnotationSource(input.source);
+  if (input.source.embeddedAnnotationId) {
+    return createEmbeddedAnnotationId(input.source.pdfHash, input.source.embeddedAnnotationId);
+  }
   const digest = await sha256Hex(stableStringify({
     ...input,
     source: sourceForStableId(input.source)
@@ -105,8 +109,34 @@ export async function createAnnotationId(input: AnnotationFactsInput): Promise<s
   return `ann-${digest.slice(0, 24)}`;
 }
 
+export async function createEmbeddedAnnotationId(pdfHash: string, embeddedAnnotationId: string): Promise<string> {
+  const digest = await sha256Hex(JSON.stringify([pdfHash, embeddedAnnotationId]));
+  return `ann-${digest.slice(0, 24)}`;
+}
+
 export async function createPdfHash(content: ArrayBuffer | Uint8Array | string): Promise<string> {
+  if (typeof content !== "string") {
+    const bytes = content instanceof Uint8Array ? content : new Uint8Array(content);
+    const original = await readOriginalPdfHash(bytes);
+    if (original) return original;
+  }
   return sha256Hex(content);
+}
+
+export const PDF_SYNC_MARKER = "\n%ReadCopilot original ";
+
+export async function readOriginalPdfHash(bytes: Uint8Array): Promise<string | undefined> {
+  const decoder = new TextDecoder();
+  if (decoder.decode(bytes.subarray(0, 5)) !== "%PDF-") return;
+  const marker = new TextEncoder().encode(PDF_SYNC_MARKER);
+  for (let i = bytes.indexOf(marker[1]); i !== -1; i = bytes.indexOf(marker[1], i + 1)) {
+    if (i < 2 || !marker.every((value, offset) => bytes[i - 1 + offset] === value)) continue;
+    const start = i - 1 + marker.length;
+    const hash = decoder.decode(bytes.subarray(start, start + 64));
+    if (bytes[start + 64] === 10 && /^[a-f0-9]{64}$/.test(hash) && hash === await sha256Hex(bytes.subarray(0, i - 1))) {
+      return hash;
+    }
+  }
 }
 
 export async function createTextFingerprint(text: string): Promise<string> {

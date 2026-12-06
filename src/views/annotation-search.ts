@@ -15,8 +15,8 @@ export function matchingAnnotations(annotations: readonly WorkbenchAnnotationVie
   if (!pattern) {
     return filtered;
   }
-  return filtered.filter(({ selectedText, analysisMarkdown }) =>
-    pattern.test(selectedText ?? "") || matchesConclusion(analysisMarkdown ?? "", pattern)
+  return filtered.filter(({ selectedText, analysisMarkdown, appendixMarkdown }) =>
+    pattern.test(selectedText ?? "") || matchesConclusion(analysisMarkdown ?? "", pattern) || matchesConclusion(appendixMarkdown ?? "", pattern)
   );
 }
 

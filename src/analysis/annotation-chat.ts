@@ -4,6 +4,7 @@ import type { PdfContextualAnnotationSettings, SecretStore } from "../settings/p
 import { analysisArtifactDirectory, joinVaultPath } from "../storage/vault-paths";
 import type { VaultFileSystem } from "../storage/write-plan";
 import { reconcileAnalysisBundle } from "./analysis-writer";
+import { readConclusionWithAppendix } from "./conclusion-appendix";
 import { ContextSelector } from "./context-selector";
 import { ProviderClient } from "./provider/provider-client";
 import { acceptsCapture, createProviderConfig } from "./provider/provider-config";
@@ -15,6 +16,7 @@ export interface AnnotationChatInput {
   readonly pdfHash: string;
   readonly pageText: string;
   readonly question: string;
+  readonly reference?: string;
   readonly history: readonly AnnotationChatTurn[];
   readonly searchPdf?: (terms: readonly string[]) => readonly PdfChatSearchHit[];
   readonly trail?: { readonly store: ReadingTrail; readonly source: TrailSource; readonly use: boolean };
@@ -43,7 +45,6 @@ export async function askAboutAnnotation(
   const { conclusion, captureEvidence, capture } = await new AnalysisQueue(fs, annotationsRoot).withAnnotationMutation(annotationId, async () => {
     const directory = analysisArtifactDirectory(annotationsRoot, pdfHash, annotationId);
     await reconcileAnalysisBundle(fs, directory);
-    const markdown = joinVaultPath(directory, "analysis.md");
     const manifestPath = joinVaultPath(directory, "context-manifest.json");
     let captureEvidence: string | undefined;
     if (region && !useImage && await fs.exists(manifestPath)) {
@@ -51,7 +52,7 @@ export async function askAboutAnnotation(
       captureEvidence = manifest.selected.find((item) => item.annotationId === annotationId && item.stage === "current")?.excerpt;
     }
     return {
-      conclusion: await fs.exists(markdown) ? await fs.readText(markdown) : "",
+      conclusion: await readConclusionWithAppendix(fs, directory) ?? "",
       captureEvidence,
       capture: region && useImage ? await fs.readBinary(metadata.artifact.capture) : undefined
     };
@@ -62,7 +63,7 @@ export async function askAboutAnnotation(
   let searchHits: readonly PdfChatSearchHit[] = [];
   const search = input.searchPdf;
   const answer = await new ProviderClient({ config, apiKey }).chat(
-    { currentAnnotation, samePdfAnnotations, conclusion, pageText, captureEvidence, question, history, readingTrail: payload.readingTrail },
+    { currentAnnotation, samePdfAnnotations, conclusion, pageText, captureEvidence, question, reference: input.reference, history, readingTrail: payload.readingTrail },
     signal, capture?.byteLength ? capture : undefined,
     { onDelta, searchPdf: search ? (terms) => { searchHits = search(terms); return searchHits; } : undefined }
   );

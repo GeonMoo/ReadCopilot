@@ -1,5 +1,7 @@
 import { shortExcerpt, type ReadingPosition } from "../storage/reading-trail";
 
+import type { RecentDocument } from "../storage/recent-reading";
+
 const blocks = "p, h1, h2, h3, h4, h5, h6, li, pre, td, th, dt, dd";
 
 export function visibleReadingPosition(reader: HTMLElement, surface: HTMLElement, flow: boolean): ReadingPosition | undefined {
@@ -84,4 +86,36 @@ function visibleText(elements: readonly HTMLElement[], viewport: DOMRect, area: 
   }
   const excerpt = shortExcerpt(parts.join(""));
   return excerpt && first ? { excerpt, start: first } : undefined;
+}
+
+export function restoreReadingPosition(reader: HTMLElement, surface: HTMLElement, position: RecentDocument): void {
+  const viewport = reader.getBoundingClientRect();
+  const { page, textOffset, paragraph, fraction } = position;
+  const textLayer = surface.querySelector<HTMLElement>(".pdf-agent-document-text");
+  if (textLayer && textOffset !== undefined) {
+    const owner = textLayer.ownerDocument;
+    const walker = owner.createTreeWalker(textLayer, NodeFilter.SHOW_TEXT);
+    let offset = textOffset;
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const length = node.textContent?.length ?? 0;
+      if (offset < length) {
+        const range = owner.createRange();
+        range.setStart(node, offset);
+        range.setEnd(node, offset + 1);
+        const bounds = range.getBoundingClientRect();
+        if (bounds.height) {
+          reader.scrollTop += bounds.top - viewport.top;
+          return;
+        }
+        break;
+      }
+      offset -= length;
+    }
+  }
+  const element = page !== undefined
+    ? surface.querySelector<HTMLElement>(`[data-pdf-agent-page="${page}"]`)
+    : paragraph ? textLayer?.querySelectorAll<HTMLElement>(blocks)[paragraph - 1] : textLayer;
+  const bounds = element?.getBoundingClientRect();
+  if (!bounds) return;
+  reader.scrollTop += bounds.top - viewport.top + (fraction === undefined || textLayer ? 0 : bounds.height * fraction - viewport.height / 2);
 }

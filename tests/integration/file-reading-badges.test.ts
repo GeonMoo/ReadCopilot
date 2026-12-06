@@ -17,7 +17,7 @@ it("shows saved annotation counts and reading minutes in file rows and refreshes
   const files = [pdf, shortcut, unread];
   const rows = files.map((file) => new TestRow(file.path));
   const [pdfRow, shortcutRow, unreadRow] = rows;
-  const folderRow = new TestRow("Notes");
+  const folderRow = new TestRow("Notes", true);
   const explorer = {
     contains: (row: TestRow) => rows.includes(row),
     querySelectorAll: (selector: string) => selector.includes("nav-folder-title") ? [...rows, folderRow] :
@@ -46,14 +46,13 @@ it("shows saved annotation counts and reading minutes in file rows and refreshes
   new ReadingDwell(app, urlHtml).add(1, 0, 15000);
 
   const onError = vi.fn();
-  let pdfLinked = true;
   const badges = new FileReadingBadges(app, fs, () => "Notes", onError,
-    (path) => path === folderRow.dataset.path ? "managed" : path === pdf.path && pdfLinked ? "linked" : undefined);
+    (path) => path === folderRow.dataset.path ? "managed" : "linked");
   badges.watch();
   await vi.waitFor(() => expect(shortcutRow.badges?.numbers()).toEqual(["0", "<1"]));
   expect(pdfRow.badges?.numbers()).toEqual(["2", "0"]);
   expect(unreadRow.badges).toBeUndefined();
-  expect(pdfRow.risk?.dataset.risk).toBe("linked");
+  expect(pdfRow.risk).toBeUndefined();
   expect(folderRow.risk?.dataset.risk).toBe("managed");
   expect(unreadRow.risk).toBeUndefined();
   expect(shortcutRow.badges?.items[1].label).toBe("Less than 1 minute read");
@@ -64,7 +63,6 @@ it("shows saved annotation counts and reading minutes in file rows and refreshes
   await vi.waitFor(() => expect(shortcutRow.badges?.numbers()).toEqual(["0", "20"]));
   expect(parseInt(shortcutRow.badges!.items[1].weight)).toBeGreaterThan(before);
   await storeAnnotations([]);
-  pdfLinked = false;
   badges.annotationsChanged();
   await vi.waitFor(() => expect(pdfRow.badges).toBeUndefined());
   expect(pdfRow.risk).toBeUndefined();
@@ -74,6 +72,58 @@ it("shows saved annotation counts and reading minutes in file rows and refreshes
   badges.stop();
   expect(shortcutRow.badges).toBeUndefined();
   expect(folderRow.risk).toBeUndefined();
+});
+
+it("persists read badges and sorts each folder while preserving Obsidian's order within each group", async () => {
+  vi.stubGlobal("MutationObserver", class { observe() {} disconnect() {} });
+  const files = ["Papers/A.pdf", "Papers/B.pdf", "Papers/C.pdf", "Elsewhere/A.pdf"].map((path) =>
+    Object.assign(new TFile(), { path, extension: "pdf" }));
+  const [a, b, c, elsewhere] = files;
+  const rows = files.map(({ path }) => new TestRow(path));
+  const folderRow = new TestRow("Papers", true);
+  const sort = (folder: { path: string }) => files.filter((file) => file.path.startsWith(folder.path + "/")).map((file) => ({ file }));
+  const view = {
+    getSortedFolderItems: sort,
+    requestSort: vi.fn(),
+    containerEl: {
+      querySelectorAll: (selector: string) => selector.includes("nav-folder-title") ? [...rows, folderRow] :
+        selector.includes("data-path") ? rows : [...rows, folderRow].flatMap((row) => row.querySelectorAll())
+    }
+  };
+  const storage = new Map<string, unknown>();
+  const app = {
+    workspace: { getLeavesOfType: () => [{ view }] },
+    vault: { getAbstractFileByPath: () => undefined },
+    loadLocalStorage: (key: string) => storage.get(key),
+    saveLocalStorage: (key: string, value: unknown) => storage.set(key, value)
+  } as unknown as App;
+  const makeBadges = () => new FileReadingBadges(app, new InMemoryVaultFileSystem(), () => "Notes", vi.fn(), () => "linked");
+  const inFolder = (path: string) => view.getSortedFolderItems({ path }).map(({ file }) => file);
+  const badges = makeBadges();
+  badges.watch();
+  badges.setRead(c.path, true);
+  badges.setRead(a.path, true);
+  expect(inFolder("Papers")).toEqual([b, a, c]);
+  expect(inFolder("Elsewhere")).toEqual([elsewhere]);
+  await vi.waitFor(() => expect(rows.map((row) => row.read?.text)).toEqual(["read", undefined, "read", undefined]));
+  expect(folderRow.read).toBeUndefined();
+  expect(folderRow.risk).toBeUndefined();
+  expect(view.requestSort).toHaveBeenCalled();
+  badges.stop();
+  expect(view.getSortedFolderItems).toBe(sort);
+  expect(rows[0].read).toBeUndefined();
+
+  const reloaded = makeBadges();
+  reloaded.watch();
+  expect(inFolder("Papers")).toEqual([b, a, c]);
+  reloaded.setRead(a.path, false);
+  expect(inFolder("Papers")).toEqual([a, b, c]);
+  reloaded.moveReadPaths("Papers", "Archive");
+  expect(reloaded.isRead(c.path)).toBe(false);
+  expect(reloaded.isRead("Archive/C.pdf")).toBe(true);
+  reloaded.moveReadPaths("Archive/C.pdf");
+  expect(makeBadges().isRead("Archive/C.pdf")).toBe(false);
+  reloaded.stop();
 });
 
 it("protects managed paths, knowledge nodes, and only their directly resolved sources and ancestors", () => {
@@ -126,14 +176,23 @@ class TestRow {
   readonly dataset: { path: string };
   badges?: TestBadges;
   risk?: { dataset: { risk: string }; remove: () => void };
+  read?: { text: string; remove: () => void };
 
-  constructor(path: string) { this.dataset = { path }; }
+  constructor(path: string, private readonly folder = false) { this.dataset = { path }; }
   getClientRects() { return [1]; }
-  querySelector(selector: string) { return selector.includes("file-risk") ? this.risk : this.badges; }
-  querySelectorAll() { return [this.badges, this.risk].filter(Boolean); }
-  createSpan(spec: string | { attr: Record<string, string> }) {
+  matches(selector: string) { return selector === ".nav-file-title" && !this.folder; }
+  querySelector(selector: string) {
+    if (selector.includes("file-risk")) return this.risk;
+    return selector.endsWith("file-read") ? this.read : this.badges;
+  }
+  querySelectorAll(selector?: string) {
+    if (selector === ".pdf-agent-file-reading-badges") return [this.badges].filter(Boolean);
+    return [this.badges, this.risk, this.read].filter(Boolean);
+  }
+  createSpan(spec: string | { cls: string; text: string; attr?: Record<string, string> }) {
     if (typeof spec === "string") return this.badges = new TestBadges(() => { this.badges = undefined; });
-    return this.risk = { dataset: { risk: spec.attr["data-risk"] }, remove: () => { this.risk = undefined; } };
+    if (spec.cls === "pdf-agent-file-read") return this.read = { text: spec.text, remove: () => { this.read = undefined; } };
+    return this.risk = { dataset: { risk: spec.attr!["data-risk"] }, remove: () => { this.risk = undefined; } };
   }
 }
 

@@ -30,6 +30,7 @@ export interface AnalysisProviderPayload {
 
 export interface AnnotationChatTurn {
   readonly question: string;
+  readonly reference?: string;
   readonly answer: string;
 }
 
@@ -43,6 +44,7 @@ export interface AnnotationChatPayload extends Pick<AnalysisProviderPayload, "cu
   readonly pageText: string;
   readonly captureEvidence?: string;
   readonly question: string;
+  readonly reference?: string;
   readonly history: readonly AnnotationChatTurn[];
 }
 

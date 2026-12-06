@@ -1,24 +1,26 @@
-import { ButtonComponent, Component, DropdownComponent, FileView, MarkdownRenderer, Menu, Modal, Notice, Platform, SearchComponent, setIcon, setTooltip, TFile, type HoverParent, type HoverPopover, type WorkspaceLeaf } from "obsidian";
+import { ButtonComponent, Component, DropdownComponent, FileSystemAdapter, FileView, MarkdownRenderer, Menu, Modal, Notice, Platform, SearchComponent, setIcon, setTooltip, TFile, type HoverParent, type HoverPopover, type WorkspaceLeaf } from "obsidian";
 import { AgentOrchestrator } from "../analysis/agent-orchestrator";
 import { askAboutAnnotation } from "../analysis/annotation-chat";
 import { searchPdfText } from "../analysis/pdf-chat-search";
 import { ProviderClient } from "../analysis/provider/provider-client";
 import { createProviderConfig } from "../analysis/provider/provider-config";
-import { splitConclusion } from "../analysis/conclusion-appendix";
+import { APPENDIX_FILE, splitConclusion } from "../analysis/conclusion-appendix";
 import type PdfContextualAnnotationPlugin from "../main";
 import { OwnedPdfSurfaceAdapter } from "../integration/pdf/owned-pdf-view";
+import { pdfSyncRect, syncPdfAnnotations, type PdfSyncMark } from "../integration/pdf/pdf-annotation-sync";
 import { PDF_WORKBENCH_VIEW_TYPE } from "../integration/pdf/pdf-surface-adapter";
 import { isWordDocument, readingDocumentKey, READING_EXTENSIONS } from "../integration/document/formats";
 import { loadRemoteDocument, SHORTCUT_EXTENSION } from "../integration/document/remote-document";
+import { chooseLocalFolder } from "../integration/document/local-folder-picker";
 import { documentQuoteRanges } from "../integration/document/text-anchor";
 import { TextDocumentSurface } from "../integration/document/text-document-view";
 import { renderWordPreview } from "../integration/document/word-preview";
 import { PdfWorkbenchController, type PdfWorkbenchState } from "./pdf-workbench-controller";
 import { denormalizeToViewportRect, distinctTextRects, type ViewportRect } from "../domain/coordinates";
-import { createPdfHash, DEFAULT_TEXT_MARK, type AnnotationSource, type TextMark } from "../domain/annotation";
+import { readOriginalPdfHash, sha256Hex, DEFAULT_TEXT_MARK, type AnnotationSource, type TextMark } from "../domain/annotation";
 import { annotationColor, annotationSearchPattern, highlightSearchMatches, matchesConclusion, matchingAnnotations } from "./annotation-search";
 import { annotationSummary, conclusionExcerpt, normalizeConclusionMath } from "./conclusion-markdown";
-import { createAnnotationChatModal, type AnnotationConversation } from "./annotation-chat-modal";
+import { mountAnnotationChat, type AnnotationChatOptions, type AnnotationConversation } from "./annotation-chat-panel";
 import { measureTextRange, PdfWorkbenchInteractions, VisiblePageTracker } from "./pdf-workbench-interactions";
 import type { PdfPageDescriptor, PdfSurfaceAdapter } from "../integration/pdf/pdf-surface-adapter";
 import type { WorkbenchAnnotationViewModel } from "./pdf-workbench-controller";
@@ -26,10 +28,12 @@ import { analysisArtifactDirectory, annotationDirectory, joinVaultPath } from ".
 import { writePdfNotes } from "./pdf-notes-export";
 import type { AnalysisQueueRecord } from "../queue/queue-record";
 import { WORKBENCH_HOTKEYS, workbenchHotkeyFromEvent, type WorkbenchAction } from "../settings/workbench-hotkeys";
-import { visibleReadingPosition } from "./reading-position";
+import { restoreReadingPosition, visibleReadingPosition } from "./reading-position";
 import { ReadingHeatmap } from "./reading-heatmap";
 import { ReadingDwell } from "../storage/reading-dwell";
-import { annotationMarkerLayout } from "./annotation-marker-layout";
+import type { RecentDocument } from "../storage/recent-reading";
+import { annotationMarkerLayout, sectionMarkerPosition } from "./annotation-marker-layout";
+import { DocumentSectionStrip } from "./document-section-strip";
 
 const MARK_COLORS = [
   ["Amber", DEFAULT_TEXT_MARK.color, "amber"],
@@ -56,15 +60,23 @@ export class PdfWorkbenchView extends FileView implements HoverParent {
   private controller: PdfWorkbenchController | null = null;
   private surface: PdfSurfaceAdapter = new OwnedPdfSurfaceAdapter();
   private fileLoading: AbortController | null = null;
+  private fileUnloading?: Promise<void>;
   private interactions: PdfWorkbenchInteractions | null = null;
   private visibility: VisiblePageTracker | null = null;
   private trailPositionTimer?: number;
   private heatmap?: ReadingHeatmap;
+  private sectionStrip?: DocumentSectionStrip;
   private lastTrailPosition?: string;
+  private pendingResume?: RecentDocument;
   private readonly legacyAnchors = new Map<string, readonly ViewportRect[]>();
   private readonly root = this.containerEl.ownerDocument.createElement("div");
   private readonly pdfSurface = this.root.createDiv();
   private readonly results = this.root.createDiv("pdf-agent-sidebar-results");
+  private readonly chatPanel = this.root.createEl("section", {
+    cls: "pdf-agent-chat-panel", attr: { hidden: "", "aria-label": "Annotation chat" }
+  });
+  private showSidebar!: () => void;
+  private activeChat?: ReturnType<typeof mountAnnotationChat> & { annotationId: string };
   private readonly status = this.results.createDiv();
   private readonly notes = this.results.createEl("aside");
   private readonly expandedNoteSources = new Set<string>();
@@ -76,7 +88,10 @@ export class PdfWorkbenchView extends FileView implements HoverParent {
   private searchQuery = "";
   private filterSelect!: HTMLSelectElement;
   private filterColors!: HTMLOptGroupElement;
+  private regenerateAllButton!: HTMLButtonElement;
+  private syncPdfButton?: HTMLButtonElement;
   private readonly reader = this.containerEl.ownerDocument.createElement("main");
+  private readonly pageIndicator = this.root.createDiv({ cls: "pdf-agent-page-indicator", attr: { hidden: "" } });
   private readonly annotationTrack = this.root.createDiv({
     cls: "pdf-agent-annotation-track",
     attr: { role: "group", "aria-label": "Annotation positions", hidden: "" }
@@ -94,7 +109,7 @@ export class PdfWorkbenchView extends FileView implements HoverParent {
     cls: "pdf-agent-annotation-glance",
     attr: { role: "group", "aria-label": "Annotation overview" }
   });
-  private readonly annotationMarkers = new Map<HTMLElement, readonly HTMLButtonElement[]>();
+  private readonly annotationMarkers = new Map<HTMLElement, { page: PdfPageDescriptor; markers: HTMLButtonElement[] }>();
   private readonly zoomLabel = this.containerEl.ownerDocument.createElement("output");
   private zoomPercent = 100;
   private pageWidth = 0;
@@ -172,25 +187,16 @@ export class PdfWorkbenchView extends FileView implements HoverParent {
     this.reader.tabIndex = 0;
     this.reader.setAttribute("aria-label", "Document reader");
     this.reader.append(this.pdfSurface);
-    readingPanel.append(this.reader, this.annotationTrack);
+    readingPanel.append(this.reader, this.annotationTrack, this.pageIndicator);
     const side = this.root.createEl("section", {
       cls: "pdf-agent-side",
-      attr: { id: `pdf-agent-side-${crypto.randomUUID()}`, "aria-label": "Annotations" }
+      attr: { id: `pdf-agent-side-${crypto.randomUUID()}`, "aria-label": "Reading sidebar" }
     });
     const { updateSplitter, showSidebar } = this.addSidebarControls(toolbar, side);
-    if (Platform.isDesktopApp) {
-      const label = "Export reading notes";
-      const exportButton = toolbar.createEl("button", {
-        cls: "pdf-agent-tool", attr: { type: "button", "aria-label": label, "aria-haspopup": "menu", "aria-expanded": "false" }
-      });
-      setIcon(exportButton, "download");
-      setTooltip(exportButton, label, { placement: "bottom" });
-      this.registerDomEvent(exportButton, "click", (event) => {
-        this.showExportMenu(event, exportButton);
-      });
-    }
+    this.showSidebar = showSidebar;
     const sidebarHeader = side.createDiv("pdf-agent-sidebar-header");
     sidebarHeader.append(this.readingSummary);
+    this.sectionStrip = new DocumentSectionStrip(this.readingScale, this, this.annotationGlance, () => this.positionAnnotationMarkers());
     this.registerDomEvent(this.readingProgress, "input", () => {
       const page = this.pdfSurface.getBoundingClientRect();
       const viewport = this.reader.getBoundingClientRect();
@@ -220,7 +226,43 @@ export class PdfWorkbenchView extends FileView implements HoverParent {
       types.createEl("option", { text: label, attr: { value } });
     }
     this.filterColors = this.filterSelect.createEl("optgroup", { attr: { label: "Color" } });
-    side.append(this.results);
+    const sidebarActions = sidebarHeader.createDiv({
+      cls: "pdf-agent-tool-group pdf-agent-sidebar-actions",
+      attr: { role: "group", "aria-label": "Annotation and conclusion actions" }
+    });
+    if (Platform.isDesktopApp) {
+      const syncLabel = "Sync annotations to the original PDF";
+      const syncButton = sidebarActions.createEl("button", {
+        cls: "pdf-agent-tool", attr: { type: "button", hidden: "", "aria-label": syncLabel }
+      });
+      this.syncPdfButton = syncButton;
+      setIcon(syncButton, "file-up");
+      setTooltip(syncButton, syncLabel, { placement: "bottom" });
+      this.registerDomEvent(syncButton, "click", () => {
+        syncButton.disabled = true;
+        void this.syncAnnotations().catch(notifyWorkbenchFailure).finally(() => { syncButton.disabled = false; });
+      });
+      const label = "Export reading notes";
+      const exportButton = sidebarActions.createEl("button", {
+        cls: "pdf-agent-tool", attr: { type: "button", "aria-label": label, "aria-haspopup": "menu", "aria-expanded": "false" }
+      });
+      setIcon(exportButton, "download");
+      setTooltip(exportButton, label, { placement: "bottom" });
+      this.registerDomEvent(exportButton, "click", (event) => {
+        this.showExportMenu(event, exportButton);
+      });
+    }
+    const regenerateLabel = "Regenerate all conclusions for this document";
+    this.regenerateAllButton = sidebarActions.createEl("button", {
+      cls: "pdf-agent-tool", attr: { type: "button", disabled: "", "aria-label": regenerateLabel }
+    });
+    setIcon(this.regenerateAllButton, "rotate-cw");
+    setTooltip(this.regenerateAllButton, regenerateLabel, { placement: "bottom" });
+    this.registerDomEvent(this.regenerateAllButton, "click", () => {
+      this.recordReadingPosition();
+      void this.controller?.reanalyzeAll().catch(notifyWorkbenchFailure);
+    });
+    side.append(this.results, this.chatPanel);
     this.containerEl.empty();
     this.containerEl.appendChild(this.root);
 
@@ -284,6 +326,10 @@ export class PdfWorkbenchView extends FileView implements HoverParent {
     this.readerResize.observe(this.reader);
     this.visibility = new VisiblePageTracker({
       root: this.reader,
+      onCurrentPageChange: (page) => {
+        this.pageIndicator.hidden = page === undefined;
+        if (page !== undefined) this.pageIndicator.setText(`Page ${page} / ${this.pageCount}`);
+      },
       onVisiblePagesChange: (visiblePages) => {
         void this.surface.setVisiblePages?.(visiblePages).catch(notifyWorkbenchFailure);
       }
@@ -299,14 +345,14 @@ export class PdfWorkbenchView extends FileView implements HoverParent {
       else this.lastTrailPosition = undefined;
     }));
     this.registerEvent(this.app.vault.on("modify", (file) => {
-      if (file.name !== "analysis.md") return;
+      if (file.name !== "analysis.md" && file.name !== APPENDIX_FILE) return;
       const controller = this.controller;
       const state = controller?.getState();
       if (!controller || !state?.pdfHash) return;
       const { annotations, pdfHash } = state;
       const root = this.plugin.settings.annotationsRoot;
       if (annotations.some(({ annotationId }) =>
-        file.path === joinVaultPath(analysisArtifactDirectory(root, pdfHash, annotationId), "analysis.md")
+        file.path === joinVaultPath(analysisArtifactDirectory(root, pdfHash, annotationId), file.name)
       )) {
         void controller.refresh().catch(notifyWorkbenchFailure);
       }
@@ -318,8 +364,11 @@ export class PdfWorkbenchView extends FileView implements HoverParent {
     this.bindWheelZoom();
     this.registerDomEvent(this.pdfSurface, "click", (event) => {
       if (event.button !== 0) return;
-      const id = annotationOverlay(event)?.dataset.annotationId;
+      const overlay = annotationOverlay(event);
+      const id = overlay?.dataset.annotationId;
       if (!id) return;
+      const selection = this.pdfSurface.ownerDocument.getSelection();
+      if (event.detail && selection && !selection.isCollapsed && this.pdfSurface.contains(selection.anchorNode)) return;
       const selector = `.pdf-agent-note-row[data-annotation-id="${CSS.escape(id)}"]`;
       let row = this.notes.querySelector<HTMLElement>(selector);
       if (!row && this.hasAnnotationFilter) {
@@ -331,6 +380,7 @@ export class PdfWorkbenchView extends FileView implements HoverParent {
       }
       if (!row) return;
       this.actionMenu?.hide();
+      this.closeAnnotationChat();
       showSidebar();
       const conclusion = this.conclusions.get(id);
       if (conclusion) conclusion.details.open = true;
@@ -347,6 +397,7 @@ export class PdfWorkbenchView extends FileView implements HoverParent {
   }
 
   async onLoadFile(file: TFile): Promise<void> {
+    if (this.fileUnloading) await this.fileUnloading;
     this.resetDocument();
     const loading = new AbortController();
     this.fileLoading = loading;
@@ -359,12 +410,16 @@ export class PdfWorkbenchView extends FileView implements HoverParent {
       const bytes = remote?.bytes ?? await this.app.vault.readBinary(file);
       const word = isWordDocument(extension);
       const preview = word ? await renderWordPreview(this.app.vault, file, loading.signal) : bytes;
-      const digest = await createPdfHash(remote?.url ?? bytes);
+      const localPdf = fileExtension === "pdf";
+      const originalHash = localPdf ? await readOriginalPdfHash(new Uint8Array(bytes)) : undefined;
+      const digest = originalHash ?? await sha256Hex(remote?.url ?? bytes);
       loading.signal.throwIfAborted();
       progress.remove();
       const hash = readingDocumentKey(extension, digest, Boolean(remote));
       const flow = extension !== "pdf" && !word;
-      const surface = flow ? new TextDocumentSurface(this.app, this, extension, remote?.url) : new OwnedPdfSurfaceAdapter();
+      const hideSyncedAnnotations = !!originalHash && await this.plugin.vaultFileSystem.exists(joinVaultPath(this.plugin.settings.annotationsRoot, hash));
+      loading.signal.throwIfAborted();
+      const surface = flow ? new TextDocumentSurface(this.app, this, extension, remote?.url) : new OwnedPdfSurfaceAdapter({ hideSyncedAnnotations });
       this.surface = surface;
       this.pdfSurface.classList.toggle("pdf-agent-flow-surface", flow);
       const pages = await surface.mount(this.pdfSurface, { path: file.path, hash, bytes: preview });
@@ -380,6 +435,22 @@ export class PdfWorkbenchView extends FileView implements HoverParent {
       this.readingTitle.setText(file.basename);
       this.readingTitle.title = file.basename;
       this.readingSummary.hidden = false;
+      let sectionProvider: Promise<ProviderClient> | undefined;
+      if (pages.length) void this.sectionStrip?.open({
+        pageCount: pages.length,
+        signal: loading.signal,
+        bookmarks: surface instanceof OwnedPdfSurfaceAdapter ? (signal) => surface.getBookmarks(signal) : undefined,
+        textAt: (page) => flow ? pages[page - 1].textLayer.textContent ?? "" : pdfPageText(pages[page - 1].element),
+        navigate: (page) => surface.navigateTo(page, []),
+        complete: async (system, text, signal) => {
+          const provider = await (sectionProvider ??= (async () => {
+            const config = createProviderConfig(this.plugin.settings);
+            const apiKey = config.harness ? null : await this.plugin.secrets.getProviderApiKey(config.providerId);
+            return new ProviderClient({ config, apiKey });
+          })());
+          return provider.completeKnowledgePrompt(system, text, signal);
+        }
+      });
       this.heatmap = new ReadingHeatmap(this.reader, this.pdfSurface, this.heatTrack, pages,
         new ReadingDwell(this.app, hash, (milliseconds) => {
           this.plugin.fileReadingBadges.dwellChanged(hash);
@@ -387,6 +458,7 @@ export class PdfWorkbenchView extends FileView implements HoverParent {
         }),
         () => this.isActiveReader() && !this.reader.ownerDocument.hidden && this.reader.ownerDocument.hasFocus(),
         notifyWorkbenchFailure);
+      this.pendingResume = this.plugin.recentReading.list().find(({ path }) => path === file.path);
       this.recordReadingPosition(true);
       this.updateReadingProgress();
 
@@ -418,6 +490,14 @@ export class PdfWorkbenchView extends FileView implements HoverParent {
       });
       this.controller = controller;
       await controller.setCurrentPdf(hash);
+      if (this.syncPdfButton && !loading.signal.aborted) this.syncPdfButton.hidden = !localPdf;
+      if (extension === "pdf" && surface instanceof OwnedPdfSurfaceAdapter && !loading.signal.aborted) {
+        void surface.getEmbeddedAnnotations(loading.signal)
+          .then((annotations) => controller.importEmbeddedAnnotations(hash, annotations, loading.signal))
+          .catch((error: unknown) => {
+            if (!loading.signal.aborted) notifyWorkbenchFailure(error);
+          });
+      }
     } catch (error) {
       if (loading.signal.aborted) return;
       this.resetDocument();
@@ -430,7 +510,11 @@ export class PdfWorkbenchView extends FileView implements HoverParent {
   }
 
   async onUnloadFile(): Promise<void> {
-    this.resetDocument();
+    this.fileUnloading ??= this.syncAnnotations(true).catch(notifyWorkbenchFailure).finally(() => {
+      this.fileUnloading = undefined;
+      this.resetDocument();
+    });
+    await this.fileUnloading;
   }
 
   async revealSavedLocation(source: AnnotationSource, annotationId: string): Promise<void> {
@@ -458,15 +542,20 @@ export class PdfWorkbenchView extends FileView implements HoverParent {
     window.clearTimeout(this.trailPositionTimer);
     this.trailPositionTimer = undefined;
     this.lastTrailPosition = undefined;
+    this.pendingResume = undefined;
     this.plugin.readingTrail.endVisit(this);
     this.fileLoading?.abort();
     this.fileLoading = null;
+    this.sectionStrip?.clear();
     this.controller = null;
+    if (this.syncPdfButton) this.syncPdfButton.hidden = true;
     this.actionMenu?.hide();
     this.annotationModal?.close();
+    this.closeAnnotationChat();
     this.annotationChats.clear();
     this.interactions?.resetMode();
     this.visibility?.disconnect();
+    this.pageIndicator.hidden = true;
     const textLayer = this.pdfSurface.querySelector<HTMLElement>(".pdf-agent-document-text");
     if (textLayer) this.readerResize?.unobserve(textLayer);
     this.readingSummary.hidden = true;
@@ -479,6 +568,7 @@ export class PdfWorkbenchView extends FileView implements HoverParent {
     this.clearAnnotationMarkers();
     this.legacyAnchors.clear();
     this.runningAnalyses.clear();
+    this.updateRegenerateAllButton();
     this.loadingIndicators.clear();
     this.updateAnalysisLoading();
     for (const { component } of this.conclusions.values()) {
@@ -494,7 +584,7 @@ export class PdfWorkbenchView extends FileView implements HoverParent {
   }
 
   async onClose(): Promise<void> {
-    this.resetDocument();
+    await this.onUnloadFile();
     this.hotkeyButtons.clear();
     this.interactions?.unbind();
     this.readerResize?.disconnect();
@@ -524,30 +614,23 @@ export class PdfWorkbenchView extends FileView implements HoverParent {
 
   private async exportNotes(article: boolean, signal?: AbortSignal): Promise<void> {
     if (!Platform.isDesktopApp) return;
-    const state = this.controller?.getState();
+    const controller = this.controller;
+    const state = controller?.getState();
     const source = this.surface.getCurrentSource?.();
-    if (!source || state?.pdfHash !== source.hash || !state.annotations.length) {
+    if (!source || !controller || state?.pdfHash !== source.hash || !state.annotations.length) {
       new Notice("Open a document with annotations to export annotations and conclusions.");
       return;
     }
-    const { remote, shell } = require("electron") as {
-      remote: {
-        getCurrentWindow(): unknown;
-        dialog: {
-          showOpenDialog(window: unknown, options: { title: string; properties: ["openDirectory"] }):
-            Promise<{ canceled: boolean; filePaths: string[] }>;
-        };
-      };
-      shell: { showItemInFolder(path: string): void };
-    };
-    const { canceled, filePaths } = await remote.dialog.showOpenDialog(remote.getCurrentWindow(), {
-      title: article ? "Choose a folder for the analysis article" : "Choose a folder for reading notes", properties: ["openDirectory"]
-    });
-    const [folder] = filePaths;
-    if (canceled || !folder || signal?.aborted) return;
+    const folder = await chooseLocalFolder(article ? "Choose a folder for the analysis article" : "Choose a folder for annotations and conclusions");
+    if (!folder || signal?.aborted) return;
+    const { shell } = require("electron") as { shell: { showItemInFolder(path: string): void } };
     const { settings } = this.plugin;
     const { annotationsRoot } = settings;
     const filename = source.path.split("/").pop() ?? "PDF";
+    const annotations = await Promise.all(state.annotations.map(async (annotation) => ({
+      ...annotation,
+      analysisMarkdown: await controller.conclusionWithAppendix(annotation.annotationId, source.hash)
+    })));
     const generateArticle = article ? async (system: string, evidence: string) => {
       signal?.throwIfAborted();
       new Notice("Generating analysis article…");
@@ -559,10 +642,42 @@ export class PdfWorkbenchView extends FileView implements HoverParent {
       signal?.throwIfAborted();
       return markdown;
     } : undefined;
-    const path = await writePdfNotes(folder, filename, state.annotations,
+    const path = await writePdfNotes(folder, filename, annotations,
       (id) => this.readAnnotationCapture(annotationsRoot, source.hash, id), generateArticle);
     new Notice(`${article ? "Analysis article" : "Annotations and conclusions"} exported to ${path}`, 7000);
     shell.showItemInFolder(path);
+  }
+
+  private async syncAnnotations(closing = false): Promise<void> {
+    const { controller, surface } = this;
+    const { adapter } = this.app.vault;
+    const source = surface.getCurrentSource?.();
+    if (!source?.path.toLowerCase().endsWith(".pdf") || !(adapter instanceof FileSystemAdapter) || !controller) return;
+    await controller.withAnnotationEdits(source.hash, async () => {
+      const state = await controller.refresh();
+      if (this.controller !== controller || state.pdfHash !== source.hash) return;
+      const marks = state.annotations.filter((annotation) => !annotation.embeddedAnnotationId).map((annotation): PdfSyncMark => ({
+        id: annotation.annotationId,
+        page: annotation.page,
+        type: annotation.type === "region" ? "region" : (annotation.textMark ?? DEFAULT_TEXT_MARK).style,
+        rects: annotation.rects.map((rect) => pdfSyncRect(rect, surface.getPageTransform(annotation.page))),
+        color: annotationColor(annotation),
+        text: annotationSummary(annotation.analysisMarkdown),
+        legacyText: annotation.selectedText
+      }));
+      const fs = this.plugin.vaultFileSystem;
+      const directory = joinVaultPath(this.plugin.settings.annotationsRoot, source.hash);
+      const folders = await fs.exists(directory) ? await fs.list?.(directory) ?? [] : [];
+      const deleted = folders.flatMap((path) => /(?:^|\/)\.deleted-(ann-[a-f0-9]{24})$/.exec(path)?.[1] ?? []);
+      const path = surface.getCurrentSource?.()?.path;
+      if (!path || !(this.app.vault.getAbstractFileByPath(path) instanceof TFile)) return;
+      const { updated, conflicts } = await syncPdfAnnotations(adapter.getFullPath(path), source.hash, marks, deleted);
+      if (conflicts) {
+        new Notice(`PDF sync saved ${updated} changes and kept ${conflicts} conflicting annotations as edited in the PDF.`);
+        return;
+      }
+      if (updated || !closing) new Notice(updated ? `Synced ${updated} annotation changes to the original PDF.` : "The original PDF is up to date.");
+    });
   }
 
   private readAnnotationCapture(root: string, pdfHash: string, id: string): Promise<ArrayBuffer> {
@@ -840,9 +955,10 @@ export class PdfWorkbenchView extends FileView implements HoverParent {
   }
 
   private render(state: PdfWorkbenchState): void {
-    this.status.textContent = statusText(state.status, state.error);
-    this.status.hidden = state.status !== "capturing" && state.status !== "analyzing" && state.status !== "error";
+    this.status.textContent = state.regeneratingAll ? "Regenerating all conclusions" : statusText(state.status, state.error);
+    this.status.hidden = !state.regeneratingAll && state.status !== "capturing" && state.status !== "analyzing" && state.status !== "error";
     this.root.dataset.pdfAgentState = state.status;
+    this.updateRegenerateAllButton();
     this.renderOverlays(state);
     this.renderAnnotationResults(state);
   }
@@ -916,7 +1032,7 @@ export class PdfWorkbenchView extends FileView implements HoverParent {
         }
       }
       const label = summary ? `${summary}\n\n${source}` : source;
-      this.annotationMarkers.set(anchor, [markers, glance].map((fragment) => {
+      const buttons = [markers, glance].map((fragment) => {
         const placement = fragment === markers ? "left" : "top";
         const marker = fragment.createEl("button", {
           cls: "pdf-agent-annotation-marker",
@@ -927,7 +1043,8 @@ export class PdfWorkbenchView extends FileView implements HoverParent {
         marker.style.setProperty("--pdf-agent-mark-color", color);
         marker.addEventListener("click", () => void this.controller?.navigateTo(annotation.annotationId).catch(notifyWorkbenchFailure));
         return marker;
-      }));
+      });
+      this.annotationMarkers.set(anchor, { page: descriptor, markers: buttons });
     }
     this.annotationTrack.replaceChildren(markers);
     this.annotationGlance.replaceChildren(glance);
@@ -939,17 +1056,25 @@ export class PdfWorkbenchView extends FileView implements HoverParent {
     if (!this.annotationMarkers.size) return;
     const surface = this.pdfSurface.getBoundingClientRect();
     if (!surface.height) return;
-    const positions = Array.from(this.annotationMarkers, ([anchor, markers]) => {
+    const range = this.sectionStrip?.visibleRange;
+    const sidebar: { marker: HTMLButtonElement; percent: number }[] = [];
+    const vertical = Array.from(this.annotationMarkers, ([anchor, { page, markers }]) => {
       const rect = anchor.getBoundingClientRect();
-      const offset = rect.top - surface.top + rect.height / 2;
-      return { markers, offset, percent: 100 * offset / surface.height };
+      const center = rect.top + rect.height / 2;
+      const [marginMarker, sidebarMarker] = markers;
+      const pageRect = page.element.getBoundingClientRect();
+      const percent = range && sectionMarkerPosition(page.page, (center - pageRect.top) / (pageRect.height || 1), range);
+      sidebarMarker.hidden = percent === undefined;
+      if (percent !== undefined) sidebar.push({ marker: sidebarMarker, percent });
+      return { marker: marginMarker, percent: 100 * (center - surface.top) / surface.height };
     });
-    const percents = positions.map(({ percent }) => percent);
-    const tracks = [this.annotationTrack.getBoundingClientRect().height, this.annotationGlance.getBoundingClientRect().width];
-    for (const [trackIndex, span] of tracks.entries()) {
-      const layout = annotationMarkerLayout(percents, span);
-      for (const [positionIndex, { markers, percent }] of positions.entries()) {
-        const marker = markers[trackIndex];
+    const tracks = [
+      [vertical, this.annotationTrack.getBoundingClientRect().height],
+      [sidebar, this.annotationGlance.getBoundingClientRect().width]
+    ] as const;
+    for (const [positions, span] of tracks) {
+      const layout = annotationMarkerLayout(positions.map(({ percent }) => percent), span);
+      for (const [positionIndex, { marker, percent }] of positions.entries()) {
         const { offset, index, count } = layout[positionIndex];
         const label = marker.dataset.annotationLabel ?? "Annotation";
         marker.style.setProperty("--pdf-agent-marker-position", `${percent}%`);
@@ -993,12 +1118,25 @@ export class PdfWorkbenchView extends FileView implements HoverParent {
 
   private recordReadingPosition(activate = false): void {
     const source = this.surface.getCurrentSource?.();
-    if (!source || !this.isActiveReader()) return;
+    if (!source || !this.isActiveReader() || !this.reader.clientHeight || !this.reader.clientWidth) return;
+    if (this.pendingResume) {
+      restoreReadingPosition(this.reader, this.pdfSurface, this.pendingResume);
+      this.pendingResume = undefined;
+    }
     const position = visibleReadingPosition(this.reader, this.pdfSurface, this.surface.kind === "document");
+    const path = this.file?.path ?? source.path;
+    if (position) {
+      const { page, textOffset, paragraph } = position;
+      const target = this.surface.getPageDescriptor(page ?? 1).element.getBoundingClientRect();
+      const viewport = this.reader.getBoundingClientRect();
+      const fraction = target.height > 0 ? Math.round(1000 * Math.max(0, Math.min(1,
+        (viewport.top + viewport.height / 2 - target.top) / target.height))) / 1000 : undefined;
+      this.plugin.recentReading.record({ path, page, textOffset, paragraph, fraction });
+    }
     const key = JSON.stringify(position);
     if (activate || position && key !== this.lastTrailPosition) {
       this.lastTrailPosition = key;
-      this.plugin.readingTrail.read(this, this.file?.path ?? source.path, position);
+      this.plugin.readingTrail.read(this, path, position);
     }
   }
 
@@ -1019,7 +1157,7 @@ export class PdfWorkbenchView extends FileView implements HoverParent {
   }
 
   private openAnnotationMenu(event: MouseEvent): void {
-    const overlay = annotationOverlay(event);
+    const overlay = annotationOverlay(event, true);
     if (!overlay) return;
     const state = this.controller?.getState();
     const annotation = state?.annotations.find((item) => item.annotationId === overlay.dataset.annotationId);
@@ -1096,7 +1234,10 @@ export class PdfWorkbenchView extends FileView implements HoverParent {
 
   private openAppendixEditor(id: string): void {
     const controller = this.controller;
-    if (!controller) return;
+    const pdfHash = controller?.getState().pdfHash;
+    if (!controller || !pdfHash) return;
+    const directory = analysisArtifactDirectory(this.plugin.settings.annotationsRoot, pdfHash, id);
+    const link = `${joinVaultPath(directory, APPENDIX_FILE)}#appendix`;
     const modal = new Modal(this.app).setTitle("Add to conclusion");
     modal.contentEl.addClass("pdf-agent-annotation-modal");
     const input = modal.contentEl.createEl("textarea", {
@@ -1109,7 +1250,12 @@ export class PdfWorkbenchView extends FileView implements HoverParent {
       add.setDisabled(true);
       void controller.appendToConclusion(id, input.value).then(() => {
         modal.close();
-        new Notice("Added to conclusion.");
+        const content = this.root.ownerDocument.createDocumentFragment();
+        content.createEl("p", { text: "Added to conclusion appendix." });
+        new ButtonComponent(content.createDiv()).setButtonText("Open appendix").onClick(() => {
+          void this.app.workspace.openLinkText(link, "", "tab").catch(notifyWorkbenchFailure);
+        });
+        new Notice(content, 9000);
       }).catch((error: unknown) => {
         notifyWorkbenchFailure(error);
         add.setDisabled(false);
@@ -1120,40 +1266,67 @@ export class PdfWorkbenchView extends FileView implements HoverParent {
     input.focus();
   }
 
-  private openAnnotationChat(annotation: WorkbenchAnnotationViewModel): void {
+  private openAnnotationChat(annotation: WorkbenchAnnotationViewModel, restart?: AnnotationChatOptions): void {
     const controller = this.controller;
     const pdfHash = controller?.getState().pdfHash;
     const source = this.surface.getCurrentSource?.();
     if (!controller || !pdfHash || !source) return;
-    this.recordReadingPosition();
     const { annotationId, page, selectedText, textAnchor } = annotation;
+    this.showSidebar();
+    if (!restart && this.activeChat?.annotationId === annotationId) {
+      this.activeChat.focus();
+      return;
+    }
+    this.annotationModal?.close();
+    this.closeAnnotationChat();
+    this.recordReadingPosition();
     const text = page <= this.pageCount ? pdfPageText(this.surface.getPageDescriptor(page).element) : "";
     const start = Math.max(0, (annotation.textAnchor?.start ?? 0) - 5000);
     const pageText = text.slice(start, start + 12000);
-    const conversation = this.annotationChats.get(annotationId) ?? { id: crypto.randomUUID(), turns: [], savedTurns: 0 };
+    const previous = restart ? undefined : this.annotationChats.get(annotationId);
+    const conversation = previous ?? { id: crypto.randomUUID(), turns: [], savedTurns: 0 };
     this.annotationChats.set(annotationId, conversation);
     const directory = analysisArtifactDirectory(this.plugin.settings.annotationsRoot, pdfHash, annotationId);
-    const modal = createAnnotationChatModal(this.app, this, {
-      page, selectedText, sourcePath: joinVaultPath(directory, "analysis.md"),
-      useReadingTrail: this.plugin.settings.useReadingTrail,
-      searchFullDocumentByDefault: this.plugin.settings.searchFullDocumentByDefault
+    this.results.hidden = true;
+    this.chatPanel.hidden = false;
+    this.root.classList.add("pdf-agent-chat-open");
+    const chat = mountAnnotationChat(this.app, this, this.chatPanel, () => {
+      this.closeAnnotationChat();
+      this.reader.focus({ preventScroll: true });
+    }, (options) => this.openAnnotationChat(annotation, options), {
+      page, pageText, selectedText, summary: annotationSummary(annotation.analysisMarkdown), sourcePath: joinVaultPath(directory, "analysis.md"),
+      useReadingTrail: restart?.useReadingTrail ?? this.plugin.settings.useReadingTrail,
+      searchFullDocumentByDefault: restart?.searchFullDocumentByDefault ?? this.plugin.settings.searchFullDocumentByDefault
     }, conversation,
-      (question, searchWholePdf, useReadingTrail, signal, onDelta) => askAboutAnnotation(this.plugin.vaultFileSystem, this.plugin.settings, this.plugin.secrets,
+      (question, searchWholePdf, useReadingTrail, signal, onDelta, onSearchResults, reference) => askAboutAnnotation(this.plugin.vaultFileSystem, this.plugin.settings, this.plugin.secrets,
         {
-          annotationId, pdfHash, pageText, question, history: conversation.turns,
+          annotationId, pdfHash, pageText, question, reference, history: conversation.turns,
           trail: { store: this.plugin.readingTrail, use: useReadingTrail, source: {
             document: this.file?.path ?? source.path, ...(textAnchor ? { textOffset: textAnchor.start } : { page })
           } },
-          searchPdf: searchWholePdf ? (terms) => searchPdfText(
-            Array.from(this.pdfSurface.querySelectorAll<HTMLElement>("[data-pdf-agent-page]"),
-              (element) => ({ page: Number(element.dataset.pdfAgentPage), text: pdfPageText(element) })), terms) : undefined
+          searchPdf: searchWholePdf ? (terms) => {
+            const hits = searchPdfText(Array.from(this.pdfSurface.querySelectorAll<HTMLElement>("[data-pdf-agent-page]"),
+              (element) => ({ page: Number(element.dataset.pdfAgentPage), text: pdfPageText(element) })), terms);
+            onSearchResults(hits);
+            return hits;
+          } : undefined
         }, signal, onDelta).then((answer) => {
           this.plugin.readingActivity?.aiCompleted();
           return answer;
         }),
       (entry) => controller.appendToConclusion(annotationId, entry, conversation.id)
     );
-    this.showAnnotationModal(modal);
+    this.activeChat = { ...chat, annotationId };
+    chat.focus();
+  }
+
+  private closeAnnotationChat(): void {
+    if (!this.activeChat) return;
+    this.activeChat.dispose();
+    this.activeChat = undefined;
+    this.root.classList.remove("pdf-agent-chat-open");
+    this.chatPanel.hidden = true;
+    this.results.hidden = false;
   }
 
   private showAnnotationModal(modal: Modal): void {
@@ -1270,6 +1443,7 @@ export class PdfWorkbenchView extends FileView implements HoverParent {
         try {
           await this.controller?.deleteAnnotation(annotation.annotationId);
           this.legacyAnchors.delete(annotation.annotationId);
+          if (this.activeChat?.annotationId === annotation.annotationId) this.closeAnnotationChat();
           this.annotationChats.delete(annotation.annotationId);
           this.expandedNoteSources.delete(annotation.annotationId);
         } catch (error) {
@@ -1321,6 +1495,14 @@ export class PdfWorkbenchView extends FileView implements HoverParent {
       const component = this.addChild(new Component());
       const directory = analysisArtifactDirectory(this.plugin.settings.annotationsRoot, pdfHash, id);
       const path = joinVaultPath(directory, "analysis.md");
+      component.registerDomEvent(article, "click", (event) => {
+        const target = event.targetNode;
+        const link = target?.instanceOf(Element) ? target.closest("a.internal-link") : null;
+        if (link?.getAttribute("data-href") !== `./${APPENDIX_FILE}`) return;
+        event.preventDefault();
+        event.stopPropagation();
+        void this.app.workspace.openLinkText(`./${APPENDIX_FILE}`, path, "tab").catch(notifyWorkbenchFailure);
+      });
       for (const [label, icon] of [["Edit conclusion", "pencil"], ["Regenerate conclusion", "rotate-cw"]] as const) {
         if (icon === "rotate-cw" && !hasConclusion) continue;
         const button = actions.createEl("button", { cls: "clickable-icon", attr: { type: "button", "aria-label": label } });
@@ -1450,7 +1632,14 @@ export class PdfWorkbenchView extends FileView implements HoverParent {
     if (note) {
       note.actions.disabled = this.runningAnalyses.has(record.annotationId);
     }
+    this.updateRegenerateAllButton();
     this.updateAnalysisLoading();
+  }
+
+  private updateRegenerateAllButton(): void {
+    const state = this.controller?.getState();
+    this.regenerateAllButton.disabled = !state?.annotations.length || state.regeneratingAll
+      || state.status === "analyzing" || state.status === "capturing" || this.runningAnalyses.size > 0;
   }
 
   private updateAnalysisLoading(): void {
@@ -1480,9 +1669,19 @@ export class PdfWorkbenchView extends FileView implements HoverParent {
 
 }
 
-function annotationOverlay(event: MouseEvent): HTMLButtonElement | null {
+function annotationOverlay(event: MouseEvent, allowInAnyMode = false): HTMLButtonElement | null {
   const target = event.targetNode;
-  return target?.instanceOf(Element) ? target.closest("button.pdf-agent-overlay[data-annotation-id]") : null;
+  if (!target?.instanceOf(Element)) return null;
+  const selector = "button.pdf-agent-overlay[data-annotation-id]";
+  const direct = target.closest<HTMLButtonElement>(selector);
+  if (direct) return direct;
+  if (!allowInAnyMode && (!target.closest(".pdf-agent-text-layer") || target.closest('[data-pdf-agent-cursor-mode="true"]'))) return null;
+  const page = target.closest("[data-pdf-agent-page]");
+  const overlays = page?.querySelectorAll<HTMLButtonElement>(selector);
+  return Array.from(overlays ?? []).reverse().find((overlay) => {
+    const { left, top, right, bottom } = overlay.getBoundingClientRect();
+    return event.clientX >= left && event.clientX < right && event.clientY >= top && event.clientY < bottom;
+  }) ?? null;
 }
 
 function pdfPageText(page: HTMLElement): string {

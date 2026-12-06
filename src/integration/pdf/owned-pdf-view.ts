@@ -3,6 +3,8 @@ import { denormalizeToViewportRect, type NormalizedRect, type ViewportTransform 
 import { createPdfHash } from "../../domain/annotation";
 import type { PdfCaptureSelection, PdfDocumentSource, PdfPageDescriptor, PdfSurfaceAdapter } from "./pdf-surface-adapter";
 import { normalizePdfSelection } from "./selection-normalizer";
+import { readEmbeddedMarks, type EmbeddedPdfAnnotation, type PdfJsAnnotation } from "./embedded-pdf-annotations";
+import { SYNCED_ANNOTATION_AUTHOR } from "./pdf-annotation-sync";
 
 interface PdfJsViewport {
   readonly width: number;
@@ -24,18 +26,44 @@ interface PdfJsTextItem {
 
 interface PdfJsPage {
   getViewport(options: { readonly scale: number }): PdfJsViewport;
-  render(options: { readonly canvasContext: CanvasRenderingContext2D; readonly viewport: PdfJsViewport }): { readonly promise: Promise<void> };
+  render(options: { readonly canvasContext: CanvasRenderingContext2D; readonly viewport: PdfJsViewport; readonly annotationMode?: number }): { readonly promise: Promise<void> };
   getTextContent(): Promise<{ readonly items: readonly PdfJsTextItem[] }>;
+  getAnnotations?(options: { readonly intent: "display" }): Promise<readonly PdfJsAnnotation[]>;
   cleanup?(): boolean;
 }
 
 interface PdfJsDocument {
   readonly numPages: number;
+  readonly annotationStorage?: { setValue(id: string, value: { noView: boolean }): void };
   getPage(pageNumber: number): Promise<PdfJsPage>;
+  getOutline?(): Promise<readonly PdfJsOutlineItem[] | null>;
+  getDestination?(name: string): Promise<readonly unknown[] | null>;
+  getPageIndex?(ref: { num: number; gen: number }): Promise<number>;
   getMetadata?(): Promise<{
     readonly info: Readonly<Record<string, unknown>>;
     readonly metadata: { get(key: string): unknown } | null;
   }>;
+}
+
+interface PdfJsOutlineItem {
+  readonly title: string;
+  readonly dest: string | readonly unknown[] | null;
+  readonly items: readonly PdfJsOutlineItem[];
+}
+
+async function bookmarkPage(pdf: PdfJsDocument, dest: PdfJsOutlineItem["dest"]): Promise<number | undefined> {
+  const target = (typeof dest === "string" ? await pdf.getDestination?.(dest) : dest)?.[0];
+  const index = typeof target === "number" ? target :
+    target && typeof target === "object" && "num" in target && "gen" in target &&
+    typeof target.num === "number" && typeof target.gen === "number"
+      ? await pdf.getPageIndex?.({ num: target.num, gen: target.gen }) : undefined;
+  return index !== undefined && Number.isInteger(index) && index >= 0 && index < pdf.numPages ? index + 1 : undefined;
+}
+
+export interface PdfBookmark {
+  readonly title: string;
+  readonly page: number;
+  readonly children: () => Promise<readonly PdfBookmark[]>;
 }
 
 interface PdfJsLoadingTask {
@@ -62,6 +90,7 @@ export interface OwnedPdfSurfaceOptions {
   readonly loadPdfLibrary?: () => Promise<PdfJsLibrary>;
   readonly createElement?: <K extends keyof HTMLElementTagNameMap>(tagName: K) => HTMLElementTagNameMap[K];
   readonly scale?: number;
+  readonly hideSyncedAnnotations?: boolean;
 }
 
 export class OwnedPdfSurfaceAdapter implements PdfSurfaceAdapter {
@@ -71,16 +100,19 @@ export class OwnedPdfSurfaceAdapter implements PdfSurfaceAdapter {
   private container: HTMLElement | null = null;
   private readonly pages = new Map<number, OwnedPage>();
   private loading: AbortController | null = null;
+  private pdf: PdfJsDocument | null = null;
   private visiblePages: ReadonlySet<number> = new Set();
   private rendering = Promise.resolve();
   private readonly loadPdfLibrary: () => Promise<PdfJsLibrary>;
   private readonly createElement: <K extends keyof HTMLElementTagNameMap>(tagName: K) => HTMLElementTagNameMap[K];
   private readonly scale: number;
+  private readonly hideSyncedAnnotations: boolean;
 
   constructor(options: OwnedPdfSurfaceOptions = {}) {
     this.loadPdfLibrary = options.loadPdfLibrary ?? loadObsidianPdfJs;
     this.createElement = options.createElement ?? ((tagName) => document.createElement(tagName));
     this.scale = options.scale ?? 1.5;
+    this.hideSyncedAnnotations = options.hideSyncedAnnotations ?? false;
   }
 
   static async fromBytes(path: string, bytes: ArrayBuffer): Promise<PdfDocumentSource> {
@@ -120,11 +152,19 @@ export class OwnedPdfSurfaceAdapter implements PdfSurfaceAdapter {
       const documentTask = pdfjs.getDocument({ data: new Uint8Array(documentSource.bytes) });
       loading.signal.addEventListener("abort", () => void documentTask.destroy?.().catch(() => undefined), { once: true });
       const pdf = await documentTask.promise;
+      loading.signal.throwIfAborted();
+      this.pdf = pdf;
 
       for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
         loading.signal.throwIfAborted();
         const page = await pdf.getPage(pageNumber);
-        const descriptor = await this.createPage(pageNumber, page, pdfjs);
+        if (this.hideSyncedAnnotations && pdf.annotationStorage) {
+          const embedded = await page.getAnnotations?.({ intent: "display" });
+          for (const { id, titleObj } of embedded ?? []) {
+            if (id && titleObj?.str === SYNCED_ANNOTATION_AUTHOR) pdf.annotationStorage.setValue(id, { noView: true });
+          }
+        }
+        const descriptor = await this.createPage(pageNumber, pdf.numPages, page, pdfjs);
         loading.signal.throwIfAborted();
         this.pages.set(pageNumber, descriptor);
         container.appendChild(descriptor.element);
@@ -182,6 +222,33 @@ export class OwnedPdfSurfaceAdapter implements PdfSurfaceAdapter {
 
   getPageTransform(page: number): ViewportTransform {
     return this.getPageDescriptor(page).transform;
+  }
+
+  async getEmbeddedAnnotations(signal: AbortSignal): Promise<readonly EmbeddedPdfAnnotation[]> {
+    const annotations: EmbeddedPdfAnnotation[] = [];
+    for (const page of this.pages.values()) {
+      signal.throwIfAborted();
+      const embedded = await page.pdfPage.getAnnotations?.({ intent: "display" });
+      signal.throwIfAborted();
+      const imported = this.hideSyncedAnnotations ? embedded?.filter(({ titleObj }) => titleObj?.str !== SYNCED_ANNOTATION_AUTHOR) : embedded;
+      if (imported?.length) annotations.push(...readEmbeddedMarks(imported, page.page, page.textLayer, page.viewport));
+    }
+    return annotations;
+  }
+
+  async getBookmarks(signal: AbortSignal): Promise<readonly PdfBookmark[]> {
+    const pdf = this.pdf;
+    if (!pdf?.getOutline) return [];
+    const resolve = async (items: readonly PdfJsOutlineItem[]): Promise<readonly PdfBookmark[]> => {
+      signal.throwIfAborted();
+      const bookmarks = await Promise.all(items.map(async ({ title, dest, items: nested }) => {
+        const page = await bookmarkPage(pdf, dest).catch(() => undefined);
+        signal.throwIfAborted();
+        return page && title.trim() ? [{ title: title.trim(), page, children: () => resolve(nested) }] : resolve(nested);
+      }));
+      return bookmarks.flat();
+    };
+    return resolve(await pdf.getOutline() ?? []);
   }
 
   getPageDescriptor(page: number): OwnedPage {
@@ -254,6 +321,7 @@ export class OwnedPdfSurfaceAdapter implements PdfSurfaceAdapter {
     }
     this.container = null;
     this.source = null;
+    this.pdf = null;
     this.pages.clear();
   }
 
@@ -266,7 +334,7 @@ export class OwnedPdfSurfaceAdapter implements PdfSurfaceAdapter {
     }
   }
 
-  private async createPage(pageNumber: number, page: PdfJsPage, pdfjs: PdfJsLibrary): Promise<OwnedPage> {
+  private async createPage(pageNumber: number, pageCount: number, page: PdfJsPage, pdfjs: PdfJsLibrary): Promise<OwnedPage> {
     const viewport = page.getViewport({ scale: this.scale });
     const viewportScale = viewport.scale ?? this.scale;
     const viewBox = viewport.viewBox;
@@ -282,7 +350,7 @@ export class OwnedPdfSurfaceAdapter implements PdfSurfaceAdapter {
     element.className = "pdf-agent-page";
     element.dataset.pdfAgentPage = String(pageNumber);
     element.dataset.testid = "pdf-agent-page";
-    element.setAttribute("aria-label", `Page ${pageNumber}`);
+    element.setAttribute("aria-label", `Page ${pageNumber} / ${pageCount}`);
     element.style.width = `${viewport.width}px`;
     element.style.height = `${viewport.height}px`;
     element.style.aspectRatio = `${viewport.width} / ${viewport.height}`;
@@ -324,7 +392,8 @@ export class OwnedPdfSurfaceAdapter implements PdfSurfaceAdapter {
       throw new Error("Unable to create PDF canvas context");
     }
     try {
-      await pdfPage.render({ canvasContext: context, viewport }).promise;
+      // ENABLE_STORAGE lets the workbench draw its own marks once, through its interactive overlays.
+      await pdfPage.render({ canvasContext: context, viewport, ...(this.hideSyncedAnnotations ? { annotationMode: 3 } : {}) }).promise;
       signal.throwIfAborted();
       return canvas;
     } catch (error) {

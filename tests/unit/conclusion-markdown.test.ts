@@ -5,6 +5,8 @@ describe("Annotation summary", () => {
   it("uses the explicit summary and strips presentation markup", () => {
     const markdown = "**一句话摘要：** `HybridLink` 将隐状态反馈到输入层。下一句。\n\n正文内容。";
     expect(annotationSummary(markdown)).toBe("HybridLink 将隐状态反馈到输入层。");
+    expect(annotationSummary("**一句话摘要：**“归一化”影响输入尺度。补充说明。\n\n后续分析。"))
+      .toBe("“归一化”影响输入尺度。");
   });
 
   it("extracts the opening sentence from a legacy callout before its appendix", () => {
